@@ -4,7 +4,7 @@ version = "3.2.0"
 description = "Pipeline serverless de Clipoteca Comunitaria"
 requires-python = ">=3.13"
 dependencies = [
-  "httpx>=0.28,<0.29",
+  "httpx>=0.28,<0.30",
   "jsonschema>=4.25,<5",
   "Pillow>=12,<13",
   "ImageHash>=4.3,<5",
@@ -14,7 +14,7 @@ dependencies = [
 
 [project.optional-dependencies]
 translate = ["argostranslate==1.10.0"]
-tiktok = ["playwright==1.65.2"]
+tiktok = ["playwright==1.65.3"]
 embeddings = ["sentence-transformers>=5.1,<6", "torch>=2.8,<3"]
 studio = [
   "sherpa-onnx==1.13.8",
@@ -22,14 +22,14 @@ studio = [
   # without it `import sherpa_onnx` fails with a missing libonnxruntime.so.
   "sherpa-onnx-core==1.13.8",
   "faster-whisper==1.2.1",
-  "ctranslate2==4.9.1",
+  "ctranslate2==4.9.2",
   "onnxruntime==1.32.0",
   "scipy",
   "soundfile",
   "phonemizer-fork==3.3.2",
   "espeakng-loader==0.2.4",
   "num2words==0.5.14",
-  "playwright==1.65.2",
+  "playwright==1.65.3",
   "tokenizers==0.23.3",
   "opencv-python-headless==5.1.0.95",
   "rapidocr-onnxruntime==1.2.3",
