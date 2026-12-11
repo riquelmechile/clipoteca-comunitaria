@@ -12266,5 +12266,89 @@
     },
     "status": "published",
     "created_at": "2026-11-26T05:51:50.196835Z"
+  },
+  {
+    "id": "clip-000190",
+    "title": {
+      "es": "Negocio, oficina, computadora, hombre, computadora portátil, empresa, corporativo, cita, trabajo, márketing, equipo, tecnología, gente, internet, planificación, profesional, laboral, proyecto, web, puesta en marcha, edificio, joven, estudiantes, plan",
+      "en": "Business, office, computer, man, laptop, company, corporate, quote, jobs, marketing, equipment, technology, people, internet, planning, professional, work, project, web, start up, building, youth, students, plan"
+    },
+    "description": {
+      "es": "business planing",
+      "en": "business planning"
+    },
+    "tags": {
+      "es": [
+        "Negocio",
+        "oficina",
+        "computadora",
+        "hombre",
+        "portátil",
+        "empresa",
+        "corporativo",
+        "cita",
+        "trabajo",
+        "márketing",
+        "equipo",
+        "tecnología",
+        "business",
+        "planing"
+      ],
+      "en": [
+        "Business",
+        "office",
+        "computer",
+        "man",
+        "laptop",
+        "company",
+        "corporate",
+        "quote",
+        "jobs",
+        "marketing",
+        "equipment",
+        "technology",
+        "planning",
+        "work",
+        "people"
+      ]
+    },
+    "source": {
+      "provider": "pixabay",
+      "provider_id": "268230",
+      "source_language": "es",
+      "source_title": "negocio, oficina, computadora, hombre, computadora portátil, empresa, corporativo, cita, trabajo, márketing, equipo, tecnología, gente, internet, planificación, profesional, laboral, proyecto, web, puesta en marcha, edificio, joven, estudiantes, plan",
+      "source_url": "https://pixabay.com/videos/id-268230/",
+      "source_start": 0.0,
+      "source_end": 10.0
+    },
+    "media": {
+      "duration_seconds": 10.0,
+      "width": 1920,
+      "height": 1080,
+      "fps": 25.0,
+      "aspect_ratio": "16:9",
+      "orientation": "horizontal",
+      "codec": "h264",
+      "container": "mp4",
+      "has_audio": false,
+      "size_bytes": 2687274,
+      "sha256": "b04f5b3e0e582f476af1240400ca05dd40bcb7236ff9e9f3b111b71af39e1735",
+      "perceptual_hash": "fab62670371cc698~3672.47:f8b46c642639c739~4852.59:f0a579673932cc34~5615.77:f1a14b3cc13ec9a3~5716.76:f1e14b3cc13ec907~5799.00"
+    },
+    "storage": {
+      "provider": "github_releases",
+      "asset_url": "https://github.com/riquelmechile/clipoteca-comunitaria/releases/download/batch-2026-12-11-001/clip_clip-000190.mp4",
+      "thumbnail_url": "https://github.com/riquelmechile/clipoteca-comunitaria/releases/download/batch-2026-12-11-001/thumb_clip-000190.webp",
+      "storyboard_urls": [
+        "https://github.com/riquelmechile/clipoteca-comunitaria/releases/download/batch-2026-12-11-001/story_clip-000190_00.webp",
+        "https://github.com/riquelmechile/clipoteca-comunitaria/releases/download/batch-2026-12-11-001/story_clip-000190_01.webp",
+        "https://github.com/riquelmechile/clipoteca-comunitaria/releases/download/batch-2026-12-11-001/story_clip-000190_02.webp",
+        "https://github.com/riquelmechile/clipoteca-comunitaria/releases/download/batch-2026-12-11-001/story_clip-000190_03.webp",
+        "https://github.com/riquelmechile/clipoteca-comunitaria/releases/download/batch-2026-12-11-001/story_clip-000190_04.webp",
+        "https://github.com/riquelmechile/clipoteca-comunitaria/releases/download/batch-2026-12-11-001/story_clip-000190_05.webp"
+      ]
+    },
+    "status": "published",
+    "created_at": "2026-12-11T05:23:31.720578Z"
   }
 ]
