@@ -12350,5 +12350,92 @@
     },
     "status": "published",
     "created_at": "2026-12-11T05:23:31.720578Z"
+  },
+  {
+    "id": "clip-000191",
+    "title": {
+      "es": "Inteligencia artificial, tecnología, futurista, holograma, interfaz digital, humano, hombre, gesto, datos, ordenador, laptop, cabeza de pantalla, innovación, ciencia, ciberespacio, calendario, neón, pantalla táctil, red digital, pantalla virtual, oficina futurista",
+      "en": "Artificial intelligence, technology, futuristic, hologram, digital interface, human, man, gesture, data, computer, laptop, heads up display, innovation, science, cyberspace, calendar, neon, touchscreen, digital network, virtual screen, futuristic office"
+    },
+    "description": {
+      "es": "Un hombre interactúa con una interfaz holográfica en un entorno futurista brillante.",
+      "en": "A man interacts with a holographic interface in a glowing futuristic setting."
+    },
+    "tags": {
+      "es": [
+        "Inteligencia",
+        "artificial",
+        "tecnología",
+        "futurista",
+        "holograma",
+        "interfaz",
+        "digital",
+        "humano",
+        "hombre",
+        "gesto",
+        "datos",
+        "ordenador",
+        "interactúa",
+        "holográfica",
+        "entorno",
+        "brillante"
+      ],
+      "en": [
+        "Artificial",
+        "intelligence",
+        "technology",
+        "futuristic",
+        "hologram",
+        "digital",
+        "interface",
+        "human",
+        "man",
+        "gesture",
+        "data",
+        "computer",
+        "interacts",
+        "holographic",
+        "glowing",
+        "setting"
+      ]
+    },
+    "source": {
+      "provider": "pixabay",
+      "provider_id": "183107",
+      "source_language": "en",
+      "source_title": "artificial intelligence, technology, futuristic, hologram, digital interface, human, man, gesture, data, computer, laptop, heads-up display, innovation, science, cyberspace, calendar, neon, touchscreen, digital network, virtual screen, futuristic office",
+      "source_url": "https://pixabay.com/videos/id-183107/",
+      "source_start": 0.0,
+      "source_end": 10.0
+    },
+    "media": {
+      "duration_seconds": 10.0,
+      "width": 1920,
+      "height": 1080,
+      "fps": 25.0,
+      "aspect_ratio": "16:9",
+      "orientation": "horizontal",
+      "codec": "h264",
+      "container": "mp4",
+      "has_audio": false,
+      "size_bytes": 3782338,
+      "sha256": "f97c6c192ca8707bc2abef344e90962e8dcca5e6da0301941e56ffc3c632e622",
+      "perceptual_hash": "80832f269e1d7b7a~2321.86:80832f6e1e193f3e~2494.21:80832f6e1e993f3c~2515.19:80832f661e993e3f~2541.21:80832f6e1a993e3f~2538.28"
+    },
+    "storage": {
+      "provider": "github_releases",
+      "asset_url": "https://github.com/riquelmechile/clipoteca-comunitaria/releases/download/batch-2026-12-11-001/clip_clip-000191.mp4",
+      "thumbnail_url": "https://github.com/riquelmechile/clipoteca-comunitaria/releases/download/batch-2026-12-11-001/thumb_clip-000191.webp",
+      "storyboard_urls": [
+        "https://github.com/riquelmechile/clipoteca-comunitaria/releases/download/batch-2026-12-11-001/story_clip-000191_00.webp",
+        "https://github.com/riquelmechile/clipoteca-comunitaria/releases/download/batch-2026-12-11-001/story_clip-000191_01.webp",
+        "https://github.com/riquelmechile/clipoteca-comunitaria/releases/download/batch-2026-12-11-001/story_clip-000191_02.webp",
+        "https://github.com/riquelmechile/clipoteca-comunitaria/releases/download/batch-2026-12-11-001/story_clip-000191_03.webp",
+        "https://github.com/riquelmechile/clipoteca-comunitaria/releases/download/batch-2026-12-11-001/story_clip-000191_04.webp",
+        "https://github.com/riquelmechile/clipoteca-comunitaria/releases/download/batch-2026-12-11-001/story_clip-000191_05.webp"
+      ]
+    },
+    "status": "published",
+    "created_at": "2026-12-11T05:23:31.720578Z"
   }
 ]
