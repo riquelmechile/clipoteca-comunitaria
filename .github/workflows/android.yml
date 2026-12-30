@@ -1,0 +1,53 @@
+name: Android
+on:
+  pull_request:
+    paths:
+      - "android/**"
+      - ".github/workflows/android.yml"
+  push:
+    branches: [main]
+    paths:
+      - "android/**"
+      - ".github/workflows/android.yml"
+  workflow_dispatch:
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  apk:
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - id: detect
+        run: |
+          if [ -f android/gradlew ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "No hay carpeta android/ en esta rama: nada que compilar." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Pruebas del nucleo y APK de release
+        if: steps.detect.outputs.present == 'true'
+        working-directory: android
+        run: |
+          export JAVA_HOME="${JAVA_HOME_21_X64:-$JAVA_HOME_17_X64}"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          java -version
+          sh ./gradlew --no-daemon --stacktrace :core:test :app:assembleRelease
+      - name: Resumen del APK
+        if: steps.detect.outputs.present == 'true'
+        run: |
+          ls -l android/app/build/outputs/apk/release/
+          sha256sum android/app/build/outputs/apk/release/*.apk >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: steps.detect.outputs.present == 'true'
+        with:
+          name: clipoteca-android-apk
+          path: android/app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+          retention-days: 14
