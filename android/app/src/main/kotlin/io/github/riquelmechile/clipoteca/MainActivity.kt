@@ -11,6 +11,11 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.itemsIndexed
+import io.github.riquelmechile.clipoteca.core.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -25,7 +30,6 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
-import io.github.riquelmechile.clipoteca.core.Motion
 import kotlinx.serialization.json.*
 import java.io.File
 import java.util.Locale
@@ -34,6 +38,7 @@ import java.util.Locale
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        RenderStore.initialize(applicationContext)
         UpdateStore.initialize(applicationContext)
         scheduleUpdateChecks(applicationContext)
         setContent {
@@ -54,10 +59,22 @@ private fun App(){
     val context=LocalContext.current
     val state by RenderStore.state.collectAsState()
     val inputs by RenderStore.inputs.collectAsState()
+    val settings by RenderStore.settings.collectAsState()
     val update by UpdateStore.state.collectAsState()
     val canRender = !state.running && !update.busy
     var tab by remember { mutableStateOf("Guion") }
-    var notice by remember { mutableStateOf<String?>(null) }
+    var notice by remember { mutableStateOf(RenderStore.draftError) }
+    var paste by remember { mutableStateOf<String?>(null) }
+    val draft = Request(inputs, settings = settings)
+    val estimated = AppVideo.estimate(draft.rawScript())
+    fun saveInputs(next: List<Input>) {
+        RenderStore.inputs.value = next
+        RenderStore.save(context)
+    }
+    fun saveSettings(next: DraftSettings) {
+        RenderStore.settings.value = next
+        RenderStore.save(context)
+    }
     val notification = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
     var consent by remember { mutableStateOf<Request?>(null) }
     fun launch(request: Request) {
@@ -85,7 +102,8 @@ private fun App(){
         else if (state.movie != null || state.benchmark != null) tab = "Resultado"
     }
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(12.dp)){
-        Text("Clipoteca · A1",style=MaterialTheme.typography.headlineSmall)
+        Text("Clipoteca", style = MaterialTheme.typography.headlineSmall)
+        Text("Versión ${BuildConfig.VERSION_NAME}")
         Text(
             if (VoiceModel(context).ready()) "Prototipo local · Supertonic instalado"
             else "Prototipo local · voz disponible mediante descarga",
@@ -97,36 +115,87 @@ private fun App(){
             update.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             if (update.installing) Text("La app se cerrará sola. Te avisaremos cuando esté lista.")
         }
-        PrimaryScrollableTabRow(selectedTabIndex=listOf("Guion","Render","Resultado","Acerca de").indexOf(tab)){
+        PrimaryScrollableTabRow(selectedTabIndex=listOf("Guion","Render","Resultado","Acerca de").indexOf(tab), edgePadding = 0.dp){
             for(name in listOf("Guion","Render","Resultado","Acerca de"))Tab(selected=tab==name,onClick={tab=name},text={Text(name)})
         }
         Spacer(Modifier.height(12.dp))
         when(tab){
-            "Guion"->Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
-                BoxWithConstraints(Modifier.fillMaxWidth()){
-                    if(maxWidth>=720.dp)Row(horizontalArrangement=Arrangement.spacedBy(12.dp)){
-                        inputs.forEachIndexed{i,input->Box(Modifier.weight(1f)){SceneEditor(i,input,!state.running){next->
-                            RenderStore.inputs.value=RenderStore.inputs.value.toMutableList().also{it[i]=next}
-                        }}}
-                    } else Column(verticalArrangement=Arrangement.spacedBy(10.dp)){
-                        inputs.forEachIndexed{i,input->SceneEditor(i,input,!state.running){next->
-                            RenderStore.inputs.value=RenderStore.inputs.value.toMutableList().also{it[i]=next}
-                        }}
+            "Guion" -> BoxWithConstraints(Modifier.weight(1f)) {
+                val columns = if (maxWidth >= 1080.dp) 3 else if (maxWidth >= 720.dp) 2 else 1
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(columns),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            OutlinedTextField(settings.title, { saveSettings(settings.copy(title = it.take(120))) },
+                                label = { Text("Título del video") }, enabled = canRender,
+                                modifier = Modifier.fillMaxWidth())
+                            Choice("Formato", VideoFormat.entries.map { it.aspect }, settings.aspect, canRender) {
+                                saveSettings(settings.copy(aspect = it))
+                            }
+                            Choice("Voz", listOf("M1","M2","M3","M4","M5","F1","F2","F3","F4","F5"),
+                                settings.voice.voice, canRender) {
+                                saveSettings(settings.copy(voice = settings.voice.copy(voice = it)))
+                            }
+                            Text("Velocidad: " + String.format(Locale.ROOT, "%.1f", settings.voice.speed))
+                            Slider(settings.voice.speed.toFloat(), {
+                                saveSettings(settings.copy(voice = settings.voice.copy(speed = it.toDouble().coerceIn(0.8, 1.5))))
+                            }, valueRange = 0.8f..1.5f, steps = 6, enabled = canRender)
+                            Text("Duración estimada: ${format(estimated.sum())} s · ${inputs.size} escenas")
+                            if (estimated.sum() > AppVideo.MAX_SECONDS) {
+                                Text("Supera 5 minutos. Acorta el guion.", color = MaterialTheme.colorScheme.error)
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(enabled = canRender, onClick = { paste = "" }) { Text("Pegar guion") }
+                                OutlinedButton(onClick = {
+                                    try {
+                                        val json = Json { encodeDefaults = true }
+                                        val value = json.encodeToString(Script.serializer(), draft.script())
+                                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE)
+                                            as android.content.ClipboardManager
+                                        clipboard.setPrimaryClip(ClipData.newPlainText("Guion Clipoteca", value))
+                                    } catch (e: Exception) { notice = e.message ?: "Guion inválido" }
+                                }) { Text("Copiar guion") }
+                            }
+                            OutlinedButton(enabled = canRender && inputs.size < AppVideo.MAX_SCENES,
+                                onClick = { saveInputs(inputs + RenderStore.newInput()) }) { Text("Agregar escena") }
+                        }
+                    }
+                    itemsIndexed(inputs, key = { _, input -> input.scene.id }) { i, input ->
+                        SceneEditor(i, input, canRender, estimated[i], inputs.size,
+                            move = { delta ->
+                                val next = inputs.toMutableList()
+                                val item = next.removeAt(i)
+                                next.add(i + delta, item)
+                                saveInputs(next)
+                            },
+                            remove = { saveInputs(inputs.filterIndexed { index, _ -> index != i }) }
+                        ) { next ->
+                            saveInputs(inputs.toMutableList().also { it[i] = next })
+                        }
+                    }
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        Column {
+                            Button(enabled = canRender && estimated.sum() <= AppVideo.MAX_SECONDS, onClick = {
+                                try {
+                                    draft.script()
+                                    require(inputs.all {
+                                        if (it.source == Source.BIBLIOTECA) it.search.isNotBlank()
+                                        else mediaReadable(context, it.uri)
+                                    }) { "Completa las fuentes; vuelve a seleccionar los medios sin permiso" }
+                                    chooseVoice(draft)
+                                } catch (e: Exception) {
+                                    notice = e.message ?: "No se pudo iniciar"
+                                }
+                            }, modifier = Modifier.fillMaxWidth()) { Text("Renderizar") }
+                            OutlinedButton(enabled = canRender, onClick = {
+                                chooseVoice(draft.copy(benchmark = true))
+                            }) { Text("Medir voz") }
+                        }
                     }
                 }
-                Button(enabled=canRender,onClick={
-                    try {
-                        val req=Request(inputs.toList())
-                        req.script()
-                        require(inputs.all{it.source==Source.BIBLIOTECA && it.search.isNotBlank() || it.source!=Source.BIBLIOTECA && it.uri!=null}){"Completa las fuentes"}
-                        chooseVoice(req)
-                    } catch (e: Exception) {
-                        notice = e.message ?: "No se pudo iniciar"
-                    }
-                }, modifier = Modifier.fillMaxWidth()) { Text("Renderizar") }
-                OutlinedButton(enabled = canRender, onClick = {
-                    chooseVoice(Request(inputs.toList(), benchmark = true))
-                }) { Text("Medir voz") }
             }
             "Render"->Column(verticalArrangement=Arrangement.spacedBy(12.dp)){
                 Text(state.stage.ifBlank{"Sin render activo"},style=MaterialTheme.typography.titleLarge)
@@ -153,6 +222,15 @@ private fun App(){
                     Text("RAM: "+format(m.ramBytes/1073741824.0)+" GiB")
                     Text("Estado térmico: "+(m.thermalStart?.toString()?:"N/D")+" → "+(m.thermalEnd?.toString()?:"N/D"))
                     Text("MP4: "+format(m.bytes/1048576.0)+" MiB")
+                    Text("${m.aspect} · ${m.sceneCount} escenas · ${format(m.duration)} s")
+                    if (m.duration > 0) {
+                        Text("Tasa: ${format(m.bytes * 8.0 / m.duration / 1e6)} Mbps")
+                        Text("Trabajo/video: ${format((m.seconds["total"] ?: 0.0) / m.duration)} s/s")
+                    }
+                    Text("Escenas con clips reutilizados: ${m.reusedScenes}")
+                    if (m.thermalStages.values.any { it >= PowerManager.THERMAL_STATUS_SEVERE }) {
+                        Text("Temperatura severa durante el render", color = MaterialTheme.colorScheme.error)
+                    }
                     Text("Motor: "+m.voice)
                     Text("LUFS: "+(m.lufs?.let{format(it)}?:"N/D (silencio)")+" · dBTP: "+(m.peakDb?.let{format(it)}?:"N/D"))
                     m.seconds.forEach{(label,value)->
@@ -177,6 +255,27 @@ private fun App(){
                 )
             }
         }
+    }
+    paste?.let { value ->
+        AlertDialog(
+            onDismissRequest = { paste = null },
+            title = { Text("Pegar guion JSON") },
+            text = { OutlinedTextField(value, { paste = it }, modifier = Modifier.fillMaxWidth(),
+                minLines = 4, maxLines = 10) },
+            confirmButton = {
+                TextButton(onClick = {
+                    try {
+                        val script = Script.parseApp(value)
+                        RenderStore.importScript(script)
+                        RenderStore.save(context)
+                        paste = null
+                    } catch (e: Exception) {
+                        notice = "No se pudo importar: " + (e.message ?: "JSON inválido").take(240)
+                    }
+                }) { Text("Importar") }
+            },
+            dismissButton = { TextButton(onClick = { paste = null }) { Text("Cancelar") } }
+        )
     }
     consent?.let { request ->
         AlertDialog(
@@ -208,7 +307,11 @@ private fun App(){
     notice?.let{AlertDialog(onDismissRequest={notice=null},confirmButton={TextButton(onClick={notice=null}){Text("Cerrar")}},text={Text(it)})}
 }
 @Composable
-private fun SceneEditor(index:Int,input:Input,enabled:Boolean,update:(Input)->Unit){
+private fun SceneEditor(
+    index: Int, input: Input, enabled: Boolean, estimate: Double, count: Int,
+    move: (Int) -> Unit, remove: () -> Unit, update: (Input) -> Unit
+) {
+    var expanded by remember(input.scene.id) { mutableStateOf(false) }
     val context=LocalContext.current
     val picker=rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()){uri->
         if(uri!=null){
@@ -218,11 +321,29 @@ private fun SceneEditor(index:Int,input:Input,enabled:Boolean,update:(Input)->Un
     }
     Card(Modifier.fillMaxWidth()){
         Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-            Text("Escena "+(index+1),style=MaterialTheme.typography.titleMedium)
+            Text("Escena ${index + 1} · ${format(estimate)} s", style = MaterialTheme.typography.titleMedium)
+            Text(input.scene.title.ifBlank { "Sin título" })
+            if (!expanded) Text(input.scene.say.take(90).ifBlank { "Sin narración" })
+            if (estimate > 20) Text("Escena larga; requerirá varios clips de biblioteca")
+            val readable = remember(input.uri) { mediaReadable(context, input.uri) }
+            if (input.source != Source.BIBLIOTECA && !readable) {
+                Text("Vuelve a seleccionar el medio", color = MaterialTheme.colorScheme.error)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                TextButton(onClick = { expanded = !expanded }) { Text(if (expanded) "Plegar" else "Editar") }
+                TextButton(enabled = enabled && index > 0, onClick = { move(-1) }) { Text("↑") }
+                TextButton(enabled = enabled && index < count - 1, onClick = { move(1) }) { Text("↓") }
+                TextButton(enabled = enabled && count > 1, onClick = remove) { Text("Quitar") }
+            }
+            if (expanded) {
             OutlinedTextField(value=input.scene.title,onValueChange={update(input.copy(scene=input.scene.copy(title=it.take(60))))},label={Text("Título opcional")},enabled=enabled,modifier=Modifier.fillMaxWidth())
             OutlinedTextField(value=input.scene.say,onValueChange={update(input.copy(scene=input.scene.copy(say=it.take(400))))},label={Text("Narración")},enabled=enabled,modifier=Modifier.fillMaxWidth())
-            Choice("Fuente",Source.entries.map{it.name},input.source.name,enabled){update(input.copy(source=Source.valueOf(it),uri=null))}
-            if(input.source==Source.BIBLIOTECA)OutlinedTextField(value=input.search,onValueChange={update(input.copy(search=it.take(200)))},label={Text("Buscar clip")},enabled=enabled,modifier=Modifier.fillMaxWidth())
+            Choice("Fuente", Source.entries.map { it.label }, input.source.label, enabled) { label ->
+                update(input.copy(source = Source.entries.first { it.label == label }, uri = null))
+            }
+            if(input.source==Source.BIBLIOTECA)OutlinedTextField(value=input.search,onValueChange={update(input.copy(search = it.take(200), scene = input.scene.copy(
+                query = Query(listOf(it.take(80)), listOf(it.take(80))), prompt = it.take(200)
+            )))},label={Text("Buscar clip")},enabled=enabled,modifier=Modifier.fillMaxWidth())
             else {
                 OutlinedButton(enabled=enabled,onClick={
                     picker.launch(PickVisualMediaRequest(if(input.source==Source.FOTO)ActivityResultContracts.PickVisualMedia.ImageOnly else ActivityResultContracts.PickVisualMedia.VideoOnly))
@@ -234,8 +355,14 @@ private fun SceneEditor(index:Int,input:Input,enabled:Boolean,update:(Input)->Un
                 }
             }
         }
+            }
     }
 }
+
+private fun mediaReadable(context: Context, uri: Uri?): Boolean = uri != null && runCatching {
+    context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { true } ?: false
+}.getOrDefault(false)
+
 @Composable
 private fun Choice(label:String,values:List<String>,value:String,enabled:Boolean,onSelect:(String)->Unit){
     var open by remember{mutableStateOf(false)}
@@ -302,6 +429,15 @@ private fun share(context: Context, m: Measurement) {
         put("thermal_start", m.thermalStart?.let { JsonPrimitive(it) } ?: JsonNull)
         put("thermal_end", m.thermalEnd?.let { JsonPrimitive(it) } ?: JsonNull)
         put("mp4_bytes", m.bytes)
+        put("aspect", m.aspect)
+        put("scene_count", m.sceneCount)
+        put("duration_seconds", m.duration)
+        if (m.duration > 0) {
+            put("bitrate_bps", m.bytes * 8.0 / m.duration)
+            put("work_seconds_per_video_second", (m.seconds["total"] ?: 0.0) / m.duration)
+        }
+        put("reused_scenes", m.reusedScenes)
+        put("thermal_stages", buildJsonObject { m.thermalStages.forEach { (key, value) -> put(key, value) } })
         put("voice", m.voice)
         put("lufs", m.lufs?.let { JsonPrimitive(it) } ?: JsonNull)
         put("peak_db", m.peakDb?.let { JsonPrimitive(it) } ?: JsonNull)

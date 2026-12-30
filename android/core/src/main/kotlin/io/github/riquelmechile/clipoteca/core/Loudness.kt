@@ -1,5 +1,6 @@
 package io.github.riquelmechile.clipoteca.core
 import kotlin.math.*
+import java.io.*
 
 /** Mono BS.1770 K-weighted gated integration. True peak is a 4x windowed-sinc estimate. */
 object Loudness {
@@ -50,6 +51,120 @@ object Loudness {
         }
         return peak
     }
+    /** Raw big-endian float PCM, bounded working memory for app videos. */
+    data class FileLevel(val lufs: Double, val peak: Double, val scale: Double = 1.0)
+
+    fun measureFile(
+        file: File,
+        rate: Int,
+        truePeak: Boolean = true,
+        check: () -> Unit = {}
+    ): FileLevel {
+        require(rate >= 8000 && file.length() % 4L == 0L)
+        require(file.length() / 4 <= rate * 301L)
+        val block = (rate * 0.4).roundToInt()
+        val hop = (rate * 0.1).roundToInt()
+        val ring = DoubleArray(block)
+        val powers = DoubleArray(3011)
+        var count = 0
+        var sum = 0.0
+        var index = 0
+        var maxPeak = 0.0
+        val s = shelf(rate)
+        val h = highpass(rate)
+        DataInputStream(file.inputStream().buffered()).use { input ->
+            fun chunk(): FloatArray {
+                val remaining = file.length() / 4 - index
+                return FloatArray(min(4096L, remaining).toInt()) { input.readFloat() }
+            }
+            var previous = FloatArray(0)
+            var current = chunk()
+            while (current.isNotEmpty()) {
+                check()
+                for (x in current) {
+                    require(x.isFinite())
+                    val y = h.step(s.step(x.toDouble()))
+                    val p = y * y
+                    val slot = index % block
+                    sum += p - ring[slot]
+                    ring[slot] = p
+                    index++
+                    if (index >= block && (index - block) % hop == 0 && lu(sum / block) >= -70) {
+                        powers[count++] = sum / block
+                    }
+                }
+                val next = chunk()
+                if (truePeak) {
+                    // Include adjacent samples so the sinc estimator sees block boundaries.
+                    maxPeak = max(maxPeak, peak(previous + current + next.take(24).toFloatArray()))
+                    previous = current.takeLast(24).toFloatArray()
+                }
+                current = next
+            }
+        }
+        if (count == 0) return FileLevel(Double.NEGATIVE_INFINITY, maxPeak)
+        val absolute = powers.take(count)
+        val gate = lu(absolute.average()) - 10
+        return FileLevel(lu(absolute.filter { lu(it) >= gate }.average()), maxPeak)
+    }
+
+    /**
+     * Block lookahead (5 ms), immediate attack and 100 ms exponential release.
+     * The final sinc scan supplies a conservative correction for intersample peaks.
+     * The caller applies scale while encoding the WAV, without another float buffer.
+     */
+    fun normalizeFile(
+        source: File,
+        destination: File,
+        rate: Int,
+        target: Double = -14.0,
+        ceiling: Double = -1.0,
+        check: () -> Unit = {}
+    ): FileLevel {
+        val inputLevel = measureFile(source, rate, false, check).lufs
+        val limit = 10.0.pow(ceiling / 20)
+        var gain = if (inputLevel.isFinite()) 10.0.pow((target - inputLevel) / 20) else 1.0
+        val block = (rate * 0.005).roundToInt().coerceAtLeast(1)
+        val release = exp(-1.0 / (rate * 0.1))
+        var result = FileLevel(Double.NEGATIVE_INFINITY, 0.0)
+        repeat(4) { pass ->
+            DataInputStream(source.inputStream().buffered()).use { input ->
+                DataOutputStream(destination.outputStream().buffered()).use { output ->
+                    var remaining = source.length() / 4
+                    fun read(): FloatArray {
+                        val n = min(block.toLong(), remaining).toInt()
+                        remaining -= n
+                        return FloatArray(n) { input.readFloat() }
+                    }
+                    var current = read()
+                    var next = read()
+                    var envelope = 1.0
+                    while (current.isNotEmpty()) {
+                        check()
+                        val maximum = max(
+                            current.maxOfOrNull { abs(it.toDouble()) } ?: 0.0,
+                            next.maxOfOrNull { abs(it.toDouble()) } ?: 0.0
+                        )
+                        val wanted = if (maximum > 0) min(1.0, limit / (gain * maximum)) else 1.0
+                        for (x in current) {
+                            envelope = if (wanted < envelope) wanted
+                                else wanted + (envelope - wanted) * release
+                            output.writeFloat((x * gain * envelope).toFloat())
+                        }
+                        current = next
+                        next = read()
+                    }
+                }
+            }
+            val measured = measureFile(destination, rate, true, check)
+            val scale = if (measured.peak > limit) limit / measured.peak else 1.0
+            result = FileLevel(measured.lufs + 20 * log10(scale), measured.peak * scale, scale)
+            if (!result.lufs.isFinite() || abs(target - result.lufs) <= 0.5 || pass == 3) return result
+            gain *= 10.0.pow((target - result.lufs).coerceIn(-6.0, 6.0) / 20)
+        }
+        return result
+    }
+
     fun normalize(pcm:Pcm,target:Double = -14.0,ceiling:Double = -1.0):Pcm {
         val l=integrated(pcm)
         if(!l.isFinite())return pcm

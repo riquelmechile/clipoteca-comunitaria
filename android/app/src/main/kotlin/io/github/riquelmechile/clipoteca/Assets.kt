@@ -163,7 +163,9 @@ class Library(private val context: Context) : FuenteClips {
         minimumMs: Long,
         used: MutableSet<String>,
         scene: String,
-        renderDir: File?
+        renderDir: File?,
+        excluded: Set<String> = emptySet(),
+        selectedId: (String) -> Unit = {}
     ): String = withContext(Dispatchers.IO) {
         val repeated = linkedMapOf<String, LibraryClip>()
         val attempted = mutableSetOf<String>()
@@ -179,6 +181,7 @@ class Library(private val context: Context) : FuenteClips {
                     local
                 }
                 used.add(clip.id)
+                selectedId(clip.id)
                 result.absolutePath
             } catch (e: CancellationException) {
                 throw e
@@ -192,6 +195,7 @@ class Library(private val context: Context) : FuenteClips {
                 .filter { it.duration.isFinite() && it.duration * 1000 >= minimumMs }
                 .sortedByDescending { it.pixels }
             for (clip in candidates) {
+                if (clip.id in excluded) continue
                 if (clip.id in used) repeated.putIfAbsent(clip.id, clip)
                 else attempt(clip)?.let { return@withContext it }
             }
@@ -210,7 +214,10 @@ internal fun queriesFor(input: Input): List<String> {
     return listOf(input.search) + input.scene.query?.es.orEmpty() + input.scene.query?.en.orEmpty() + words
 }
 
-class OwnMedia(private val context:Context,private val input:Input,private val dir:File):FuenteClips {
+class OwnMedia(
+    private val context: Context, private val input: Input, private val dir: File,
+    private val format: VideoFormat = VideoFormat.VERTICAL
+) : FuenteClips {
     override val capabilities=Capabilities(false,false,false)
     override suspend fun resolve(query:String):String=withContext(Dispatchers.IO) {
         val uri=requireNotNull(input.uri){"Selecciona medio propio"}
@@ -219,11 +226,11 @@ class OwnMedia(private val context:Context,private val input:Input,private val d
             context.contentResolver.openInputStream(uri)?.use { i->raw.outputStream().use { copyBounded(i,it,if(input.source==Source.FOTO)PHOTO_LIMIT else VIDEO_LIMIT) } }
                 ?: error("No se pudo leer medio")
             if(input.source!=Source.FOTO) { val video=File(dir,raw.name+".mp4");require(raw.renameTo(video));video.absolutePath }
-            else cleanPhoto(raw,dir,input.framing).absolutePath
+            else cleanPhoto(raw, dir, input.framing, format).absolutePath
         } finally { raw.delete() }
     }
 }
-private fun cleanPhoto(raw:File,dir:File,framing:String):File {
+private fun cleanPhoto(raw: File, dir: File, framing: String, format: VideoFormat): File {
     val opts=BitmapFactory.Options().apply{inJustDecodeBounds=true}
     BitmapFactory.decodeFile(raw.path,opts)
     require(opts.outWidth>0 && opts.outHeight>0 && opts.outWidth.toLong()*opts.outHeight<=24_000_000 && minOf(opts.outWidth,opts.outHeight)>=360){"Foto fuera de límites"}
@@ -233,8 +240,8 @@ private fun cleanPhoto(raw:File,dir:File,framing:String):File {
     val matrix=Matrix().apply { if(exif.isFlipped)postScale(-1f,1f);postRotate(exif.rotationDegrees.toFloat()) }
     val rotated=Bitmap.createBitmap(photo,0,0,photo.width,photo.height,matrix,true)
     // Conserva resolución para el zoom máximo sin ampliar la foto original.
-    val desiredWidth = 1536
-    val desiredHeight = 2728
+    val desiredWidth = format.photoWidth
+    val desiredHeight = format.photoHeight
     val desiredScale = Motion.framing(rotated.width, rotated.height, desiredWidth, desiredHeight, framing)
     val factor = minOf(1.0, 1.0 / desiredScale)
     val width = (desiredWidth * factor).toInt().coerceAtLeast(1)

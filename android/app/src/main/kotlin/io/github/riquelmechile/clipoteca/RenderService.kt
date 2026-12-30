@@ -22,7 +22,7 @@ class RenderService:Service(){
         val open=PendingIntent.getActivity(this,0,Intent(this,MainActivity::class.java),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val cancel=PendingIntent.getService(this,1,Intent(this,RenderService::class.java).setAction("cancel"),PendingIntent.FLAG_IMMUTABLE)
         fun notification(label:String,progress:Float)=NotificationCompat.Builder(this,"render")
-            .setSmallIcon(android.R.drawable.ic_media_play).setContentTitle("Clipoteca A1").setContentText(label)
+            .setSmallIcon(android.R.drawable.ic_media_play).setContentTitle("Clipoteca").setContentText(label)
             .setContentIntent(open).setOngoing(true).setProgress(100,(100*progress).toInt(),false)
             .addAction(android.R.drawable.ic_menu_close_clear_cancel,"Cancelar",cancel).build()
         val n=notification("Iniciando",0f)

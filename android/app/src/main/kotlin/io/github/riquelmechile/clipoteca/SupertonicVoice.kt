@@ -188,6 +188,7 @@ internal suspend fun benchmarkVoice(
         val start = System.nanoTime()
         SupertonicVoice(paths, threads).use { voice ->
             val load = (System.nanoTime() - start) / 1e9
+            voice.synthesize("Prueba de voz.", "es", "F1", 1.2, 5, threads)
             for (steps in listOf(5, 8)) {
                 currentCoroutineContext().ensureActive()
                 stage("Midiendo $steps pasos, $threads hilos", 0.35f + rows.size * 0.15f)

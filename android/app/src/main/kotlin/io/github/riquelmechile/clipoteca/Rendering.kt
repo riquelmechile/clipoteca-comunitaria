@@ -22,12 +22,13 @@ import kotlin.coroutines.resumeWithException
 import kotlin.math.*
 
 @androidx.annotation.OptIn(UnstableApi::class)
-private class SceneOverlay(private val cut:Cut):CanvasOverlay(true) {
+private class SceneOverlay(private val cut: Cut, private val offset: Double = 0.0) : CanvasOverlay(true) {
     private val paint=Paint(Paint.ANTI_ALIAS_FLAG).apply{typeface=Typeface.create("sans-serif",Typeface.BOLD);textAlign=Paint.Align.CENTER}
     override fun onDraw(canvas:Canvas,presentationTimeUs:Long) {
         canvas.drawColor(Color.TRANSPARENT,PorterDuff.Mode.CLEAR)
         val w=canvas.width.toFloat();val h=canvas.height.toFloat()
-        val t=presentationTimeUs/1e6
+        val t = presentationTimeUs / 1e6 + offset
+        val side = min(w, h)
         fun line(text:String,y:Float,initial:Float,color:Int) {
             if(text.isBlank())return
             paint.textSize=initial
@@ -37,11 +38,11 @@ private class SceneOverlay(private val cut:Cut):CanvasOverlay(true) {
             canvas.drawRoundRect(w/2-half-16,y-paint.textSize-8,w/2+half+16,y+16,16f,16f,paint)
             paint.color=color;canvas.drawText(text,w/2,y,paint)
         }
-        line(cut.scene.title,h*.24f,w*.07f,Color.WHITE)
+        line(cut.scene.title,h*.20f,side*.07f,Color.WHITE)
         val index=cut.words.indexOfFirst { t>=it.start && t<it.end }
         if(index>=0) {
             val words=cut.words.subList(index/3*3,min(cut.words.size,index/3*3+3))
-            paint.textSize=w*.052f
+            paint.textSize=side*.052f
             val text=words.joinToString(" "){it.text}
             paint.textSize=min(paint.textSize,paint.textSize*(w*.78f/paint.measureText(text).coerceAtLeast(1f)))
             val full=paint.measureText(text);val y=h*.86f
@@ -66,170 +67,279 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
         val dir=File(context.cacheDir,"render-"+UUID.randomUUID()).apply{mkdirs()}
         val initial=thermal()
         try {
-            val script=req.script()
+            val script = req.script()
+            val format = VideoFormat.of(script.aspect)
             val model = VoiceModel(context)
+            val estimated = AppVideo.estimate(script).sum()
+            require(estimated <= AppVideo.MAX_SECONDS) { "Duración estimada superior a 5 minutos" }
+            fun space(seconds: Double) {
+                require(StatFs(dir.path).availableBytes >=
+                    AppVideo.requiredBytes(seconds, format, !model.ready() && !req.allowSilence)) {
+                    "Espacio insuficiente para preparar y guardar el video"
+                }
+            }
+            space(estimated)
             val timings = mutableListOf<VoiceTiming>()
+            val thermalStages = linkedMapOf<String, Int>()
+            var hot = false
+            fun progress(label: String, fraction: Float) {
+                stage(if (hot) "$label · Temperatura severa" else label, fraction)
+            }
+            fun end(label: String, begin: Long) {
+                clock.end(label, begin)
+                thermal()?.let {
+                    thermalStages[label] = max(thermalStages[label] ?: 0, it)
+                    if (it >= PowerManager.THERMAL_STATUS_SEVERE) hot = true
+                }
+            }
             val loadStart = clock.begin()
             val voice: MotorVoz = if (req.allowSilence && !model.ready()) {
                 SilenceVoice()
             } else {
-                val paths = model.ensure { label, progress -> stage(label, 0.02f + progress * 0.13f) }
-                stage("Cargando modelo de voz", 0.15f)
-                withContext(Dispatchers.Default) { SupertonicVoice(paths, 4) }
+                val paths = model.ensure { label, fraction -> progress(label, 0.02f + fraction * 0.13f) }
+                progress("Cargando modelo de voz", 0.15f)
+                withContext(Dispatchers.Default) { SupertonicVoice(paths, 2) }
             }
-            clock.end("carga_modelo_voz", loadStart)
+            end("carga_modelo_voz", loadStart)
             val voiceLabel = voice.label
-            stage("Voz: $voiceLabel", 0.16f)
             val voiceStart = clock.begin()
+            data class Line(val file: File, val rate: Int, val count: Int, val seconds: Double)
             val lines = try {
                 withContext(Dispatchers.Default) {
-                    script.scenes.map { scene ->
+                    script.scenes.mapIndexed { i, scene ->
                         currentCoroutineContext().ensureActive()
+                        progress("Voz · Escena ${i + 1} de ${script.scenes.size}",
+                            0.16f + 0.13f * i / script.scenes.size)
                         val begin = System.nanoTime()
-                        val pcm = voice.synthesize(scene.say, script.language, script.voice.voice, script.voice.speed, 8, 4)
+                        val pcm = voice.synthesize(scene.say, script.language, script.voice.voice,
+                            script.voice.speed, 8, 2)
                         val elapsed = (System.nanoTime() - begin) / 1e9
                         if (voice is SupertonicVoice) {
-                            timings += VoiceTiming(scene.id, elapsed, pcm.seconds, elapsed / pcm.seconds, 8, 4)
+                            timings += VoiceTiming(scene.id, elapsed, pcm.seconds, elapsed / pcm.seconds, 8, 2)
                         }
-                        pcm
+                        val file = File(dir, "line-$i.pcm")
+                        DataOutputStream(file.outputStream().buffered()).use { out ->
+                            pcm.samples.forEachIndexed { j, sample ->
+                                if (j % 4096 == 0) currentCoroutineContext().ensureActive()
+                                out.writeFloat(sample)
+                            }
+                        }
+                        Line(file, pcm.rate, pcm.samples.size, pcm.seconds)
                     }
                 }
             } finally {
                 withContext(NonCancellable + Dispatchers.Default) { (voice as? SupertonicVoice)?.close() }
             }
-            clock.end("voz", voiceStart)
-            val cuts = Timeline.build(script, lines.map { it.seconds })
-            val paths = resolveMedia(req, cuts, dir)
-            val total=cuts.sumOf{it.length}
-            stage("Preparar clips",.30f)
-            val prep=clock.begin()
-            val video=mutableListOf<EditedMediaItem>()
-            for((i,cut) in cuts.withIndex()){
-                val input=req.inputs[i];val path=paths[i]
-                val image=input.source==Source.FOTO
-                val start=if(input.source==Source.VIDEO)requireNotNull(input.start.toDoubleOrNull()){"Segundo inválido"} else 0.0
-                require(start.isFinite() && start>=0 && start<=120)
-                val media=MediaItem.Builder().setUri(Uri.fromFile(path))
-                val ms=(cut.length*1000).roundToLong()
-                if(image)media.setImageDurationMs(ms)
-                else {
-                    val begin=(start*1000).roundToLong()
-                    val available=withContext(Dispatchers.IO){durationMs(path)}
-                    require(available>=begin+ms){"Clip "+(i+1)+" demasiado corto; elige otro medio"}
-                    media.setClippingConfiguration(MediaItem.ClippingConfiguration.Builder().setStartPositionMs(begin).setEndPositionMs(begin+ms).build())
-                }
-                val effects = mutableListOf<Effect>()
-                if(image)effects+=object:MatrixTransformation{
-                    override fun getMatrix(presentationTimeUs:Long):Matrix {
-                        val tr=Motion.at(input.motion,presentationTimeUs/1e6,cut.length)
-                        return Matrix().apply{setScale(tr.scale.toFloat(),tr.scale.toFloat());postTranslate(tr.x.toFloat(),tr.y.toFloat())}
+            end("voz", voiceStart)
+            val cuts = Timeline.buildApp(script, lines.map { it.seconds })
+            val total = cuts.sumOf { it.length }
+            space(total)
+            val rate = 48000
+            val raw = File(dir, "mixed.pcm")
+            val normalized = File(dir, "normalized.pcm")
+            val mixStart = clock.begin()
+            progress("Mezcla PCM", 0.30f)
+            val levels = withContext(Dispatchers.IO) {
+                DataOutputStream(raw.outputStream().buffered()).use { out ->
+                    var position = 0
+                    suspend fun silence(until: Int) {
+                        while (position < until) {
+                            if (position % 4096 == 0) currentCoroutineContext().ensureActive()
+                            out.writeFloat(0f)
+                            position++
+                        }
                     }
-                }
-                effects += Presentation.createForWidthAndHeight(
-                    1080, 1920, Presentation.LAYOUT_SCALE_TO_FIT_WITH_CROP
-                )
-                val edited=EditedMediaItem.Builder(media.build()).setRemoveAudio(true).setFrameRate(30)
-                    .setEffects(Effects(emptyList(),effects))
-                if(image)edited.setDurationUs(ms*1000)
-                // Normalize geometry and trim to an intermediate silent video; overlay only in final pass.
-                val intermediate=File(dir,"prepared-"+i+".mp4")
-                export(Composition.Builder(listOf(EditedMediaItemSequence.withVideoFrom(listOf(edited.build())))).build(),intermediate)
-                val overlay=OverlayEffect(listOf(SceneOverlay(cut)))
-                video+=EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(intermediate))).setRemoveAudio(true).setFrameRate(30)
-                    .setEffects(Effects(emptyList(),listOf(overlay))).build()
-                stage("Preparado "+(i+1)+"/3",.30f+.23f*(i+1)/cuts.size)
-            }
-            clock.end("preparacion",prep)
-            stage("Mezcla PCM",.56f)
-            val mixStart=clock.begin()
-            val mixed=withContext(Dispatchers.Default){
-                val rate=48000
-                val out=FloatArray((total*rate).roundToInt())
-                for((i,line) in lines.withIndex()) {
-                    val start=(cuts[i].voiceStart*rate).roundToInt()
-                    val count=(line.seconds*rate).roundToInt()
-                    for(j in 0 until count) {
-                        if(j%4096==0)currentCoroutineContext().ensureActive()
-                        val src=j.toDouble()*line.rate/rate
-                        val l=src.toInt().coerceIn(0,line.samples.lastIndex)
-                        val r=min(l+1,line.samples.lastIndex)
-                        if(start+j<out.size)out[start+j]+=(line.samples[l]+(line.samples[r]-line.samples[l])*(src-l)).toFloat()
+                    for ((i, line) in lines.withIndex()) {
+                        silence((cuts[i].voiceStart * rate).roundToInt())
+                        val samples = DataInputStream(line.file.inputStream().buffered()).use { input ->
+                            FloatArray(line.count) { input.readFloat() }
+                        }
+                        val count = (line.seconds * rate).roundToInt()
+                        for (j in 0 until count) {
+                            if (j % 4096 == 0) currentCoroutineContext().ensureActive()
+                            val src = j.toDouble() * line.rate / rate
+                            val l = src.toInt().coerceIn(0, samples.lastIndex)
+                            val r = min(l + 1, samples.lastIndex)
+                            out.writeFloat((samples[l] + (samples[r] - samples[l]) * (src - l)).toFloat())
+                            position++
+                        }
+                        line.file.delete()
                     }
+                    silence((total * rate).roundToInt())
                 }
-                Loudness.normalize(Pcm(out,rate))
+                val coroutine = currentCoroutineContext()
+                Loudness.normalizeFile(raw, normalized, rate, check = { coroutine.ensureActive() })
             }
-            val wav=File(dir,"voice.wav")
-            withContext(Dispatchers.IO){writeWav(wav,mixed)}
-            val level=withContext(Dispatchers.Default){Loudness.integrated(mixed).takeIf{it.isFinite()}}
-            val peak=withContext(Dispatchers.Default){if(mixed.samples.all{it==0f}) null else Loudness.peak(mixed.samples).takeIf{it>0}?.let{20*log10(it)}}
-            clock.end("mezcla",mixStart)
-            stage("Codificación AAC",.63f)
-            val ac=clock.begin()
-            val audio=File(dir,"voice.mp4")
-            val audioItem=EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(wav))).setRemoveVideo(true).build()
-            export(Composition.Builder(listOf(EditedMediaItemSequence.withAudioFrom(listOf(audioItem)))).build(),audio)
-            clock.end("codificacion_audio",ac)
-            stage("Composición H.264 y AAC",.73f)
-            val enc=clock.begin()
-            val finalAudio=EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(audio))).setRemoveVideo(true).build()
-            val composition=Composition.Builder(listOf(EditedMediaItemSequence.withVideoFrom(video),EditedMediaItemSequence.withAudioFrom(listOf(finalAudio)))).setTransmuxAudio(true).build()
-            val output=File(dir,"result.mp4")
-            export(composition,output)
-            clock.end("composicion_video",enc)
-            stage("Guardar",.98f)
-            val save=clock.begin()
-            val uri=withContext(Dispatchers.IO){saveMovie(output)}
-            clock.end("guardar",save)
-            val ram=ActivityManager.MemoryInfo().also{requireNotNull(context.getSystemService(ActivityManager::class.java)).getMemoryInfo(it)}
-            val seconds=clock.snapshot().toMutableMap()
-            listOf("descarga_clips","lectura_local").forEach { seconds.putIfAbsent(it,0.0) }
-            return uri to Measurement(seconds,Build.MODEL,Build.VERSION.RELEASE,ram.totalMem,initial,thermal(),output.length(), voiceLabel, level, peak, timings)
-        } finally { withContext(NonCancellable+Dispatchers.IO){dir.deleteRecursively()} }
-    }
+            raw.delete()
+            val wav = File(dir, "voice.wav")
+            withContext(Dispatchers.IO) { writeWav(wav, normalized, rate, levels.scale) }
+            normalized.delete()
+            val level = levels.lufs.takeIf { it.isFinite() }
+            val peak = levels.peak.takeIf { it > 0 }?.let { 20 * log10(it) }
+            end("mezcla", mixStart)
+            progress("Codificación AAC", 0.40f)
+            val ac = clock.begin()
+            val audio = File(dir, "voice.mp4")
+            val audioItem = EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(wav)))
+                .setRemoveVideo(true).build()
+            export(Composition.Builder(listOf(EditedMediaItemSequence.withAudioFrom(listOf(audioItem))))
+                .build(), audio, format)
+            wav.delete()
+            end("codificacion_audio", ac)
 
-    private suspend fun resolveMedia(req: Request, cuts: List<Cut>, dir: File): List<File> {
-        val used = mutableSetOf<String>()
-        val library = Library(context)
-        return req.inputs.mapIndexed { index, input ->
-            stage("Medio ${index + 1}/${req.inputs.size}", 0.20f + 0.10f * index / req.inputs.size)
-            val start = clock.begin()
-            val path = if (input.source == Source.BIBLIOTECA) {
-                library.resolve(
-                    queriesFor(input), (cuts[index].length * 1000).roundToLong(),
-                    used, input.scene.title.ifBlank { input.scene.id }, dir
-                )
-            } else {
-                OwnMedia(context, input, dir).resolve(input.search)
+            val used = mutableSetOf<String>()
+            val library = Library(context)
+            val video = mutableListOf<EditedMediaItem>()
+            var reusedScenes = 0
+            for ((i, cut) in cuts.withIndex()) {
+                currentCoroutineContext().ensureActive()
+                val input = req.inputs[i]
+                val image = input.source == Source.FOTO
+                val lengthMs = (cut.length * 1000).roundToLong()
+                var offsetMs = 0L
+                var reused = false
+                val sceneIds = mutableSetOf<String>()
+                while (offsetMs < lengthMs) {
+                    currentCoroutineContext().ensureActive()
+                    progress("Preparar · Escena ${i + 1} de ${cuts.size}",
+                        0.43f + 0.33f * i / cuts.size)
+                    val remaining = lengthMs - offsetMs
+                    val mediaStart = clock.begin()
+                    val path = if (input.source == Source.BIBLIOTECA) {
+                        val before = used.toSet()
+                        val selected = library.resolve(queriesFor(input), 100, used,
+                            input.scene.title.ifBlank { input.scene.id }, dir, sceneIds) { id ->
+                            sceneIds.add(id)
+                            if (id in before) reused = true
+                        }
+                        File(selected)
+                    } else {
+                        File(OwnMedia(context, input, dir, format).resolve(input.search))
+                    }
+                    end(if (input.source == Source.BIBLIOTECA) "descarga_clips" else "lectura_local", mediaStart)
+                    val prep = clock.begin()
+                    val begin = if (input.source == Source.VIDEO) {
+                        val seconds = requireNotNull(input.start.toDoubleOrNull()) { "Segundo inicial inválido" }
+                        require(seconds.isFinite() && seconds >= 0) { "Segundo inicial inválido" }
+                        (seconds * 1000).roundToLong()
+                    } else 0L
+                    val media = MediaItem.Builder().setUri(Uri.fromFile(path))
+                    val ms = if (image) remaining else {
+                        val available = withContext(Dispatchers.IO) { durationMs(path) } - begin
+                        if (input.source == Source.VIDEO) {
+                            require(available >= remaining) {
+                                "Escena ${i + 1}: video propio corto; acorta la narración o elige otro"
+                            }
+                        }
+                        require(available >= 100) { "Escena ${i + 1}: clip demasiado corto" }
+                        if (available >= remaining) remaining else min(available, remaining - 100)
+                    }
+                    if (image) media.setImageDurationMs(ms)
+                    else media.setClippingConfiguration(MediaItem.ClippingConfiguration.Builder()
+                        .setStartPositionMs(begin).setEndPositionMs(begin + ms).build())
+                    val effects = mutableListOf<Effect>()
+                    if (image) effects += object : MatrixTransformation {
+                        override fun getMatrix(presentationTimeUs: Long): Matrix {
+                            val tr = Motion.at(input.motion, presentationTimeUs / 1e6, cut.length)
+                            return Matrix().apply {
+                                setScale(tr.scale.toFloat(), tr.scale.toFloat())
+                                postTranslate(tr.x.toFloat(), tr.y.toFloat())
+                            }
+                        }
+                    }
+                    effects += Presentation.createForWidthAndHeight(
+                        format.width, format.height, Presentation.LAYOUT_SCALE_TO_FIT_WITH_CROP
+                    )
+                    val edited = EditedMediaItem.Builder(media.build()).setRemoveAudio(true).setFrameRate(30)
+                        .setEffects(Effects(emptyList(), effects))
+                    if (image) edited.setDurationUs(ms * 1000)
+                    val intermediate = File(dir, "prepared-$i-$offsetMs.mp4")
+                    val sequence = EditedMediaItemSequence.withVideoFrom(listOf(edited.build()))
+                    export(Composition.Builder(listOf(sequence)).build(), intermediate)
+                    path.delete()
+                    val overlay = OverlayEffect(listOf(SceneOverlay(cut, offsetMs / 1000.0)))
+                    video += EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(intermediate)))
+                        .setRemoveAudio(true).setFrameRate(30)
+                        .setEffects(Effects(emptyList(), listOf(overlay))).build()
+                    offsetMs += ms
+                    end("preparacion", prep)
+                }
+                if (reused) reusedScenes++
             }
-            clock.end(if (input.source == Source.BIBLIOTECA) "descarga_clips" else "lectura_local", start)
-            File(path)
+
+            progress("Composición H.264 y AAC", 0.77f)
+            val enc = clock.begin()
+            val finalAudio = EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(audio)))
+                .setRemoveVideo(true).build()
+            val composition = Composition.Builder(listOf(
+                EditedMediaItemSequence.withVideoFrom(video),
+                EditedMediaItemSequence.withAudioFrom(listOf(finalAudio))
+            )).setTransmuxAudio(true).build()
+            val output = File(dir, "result.mp4")
+            export(composition, output, format)
+            end("composicion_video", enc)
+            dir.listFiles().orEmpty().filter { it != output }.forEach { it.delete() }
+            progress("Guardar", 0.98f)
+            val save = clock.begin()
+            val uri = withContext(Dispatchers.IO) { saveMovie(output) }
+            end("guardar", save)
+            val ram = ActivityManager.MemoryInfo().also {
+                requireNotNull(context.getSystemService(ActivityManager::class.java)).getMemoryInfo(it)
+            }
+            val seconds = clock.snapshot().toMutableMap()
+            listOf("descarga_clips", "lectura_local").forEach { seconds.putIfAbsent(it, 0.0) }
+            return uri to Measurement(seconds, Build.MODEL, Build.VERSION.RELEASE, ram.totalMem,
+                initial, thermal(), output.length(), voiceLabel, level, peak, timings,
+                script.aspect, cuts.size, total, reusedScenes, thermalStages)
+        } finally {
+            withContext(NonCancellable + Dispatchers.IO) { dir.deleteRecursively() }
         }
     }
 
-    private suspend fun export(composition:Composition,dest:File)=withContext(Dispatchers.Main.immediate){
+    private suspend fun export(composition: Composition, dest: File, format: VideoFormat? = null) =
+        withContext(Dispatchers.Main.immediate) {
         suspendCancellableCoroutine<Unit>{ cont->
-            val transformer=Transformer.Builder(context).setVideoMimeType(MimeTypes.VIDEO_H264).setAudioMimeType(MimeTypes.AUDIO_AAC)
-                .addListener(object:Transformer.Listener{
+            val builder = Transformer.Builder(context).setVideoMimeType(MimeTypes.VIDEO_H264)
+                .setAudioMimeType(MimeTypes.AUDIO_AAC)
+            if (format != null) {
+                builder.setEncoderFactory(DefaultEncoderFactory.Builder(context)
+                    .setRequestedVideoEncoderSettings(VideoEncoderSettings.Builder().setBitrate(format.bitrate).build())
+                    .setRequestedAudioEncoderSettings(AudioEncoderSettings.Builder()
+                        .setBitrate(AppVideo.AUDIO_BITRATE).build()).build())
+            }
+            val transformer = builder.addListener(object:Transformer.Listener{
                     override fun onCompleted(composition:Composition,exportResult:ExportResult){if(cont.isActive)cont.resume(Unit)}
                     override fun onError(composition:Composition,exportResult:ExportResult,exportException:ExportException){if(cont.isActive)cont.resumeWithException(exportException)}
                 }).build()
-            cont.invokeOnCancellation{Handler(Looper.getMainLooper()).post{transformer.cancel()}}
+            cont.invokeOnCancellation {
+                if (Looper.myLooper() == Looper.getMainLooper()) transformer.cancel()
+                else Handler(Looper.getMainLooper()).post { transformer.cancel() }
+            }
             if(cont.isActive)try{transformer.start(composition,dest.path)}catch(e:Exception){if(cont.isActive)cont.resumeWithException(e)}
         }
     }
-    private suspend fun writeWav(file:File,pcm:Pcm){
-        val bytes=pcm.samples.size*2
-        val header=ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN)
-        header.put("RIFF".toByteArray()).putInt(36+bytes).put("WAVEfmt ".toByteArray()).putInt(16)
-            .putShort(1).putShort(1).putInt(pcm.rate).putInt(pcm.rate*2).putShort(2).putShort(16)
+    private suspend fun writeWav(file: File, pcm: File, rate: Int, scale: Double) {
+        val samples = (pcm.length() / 4).toInt()
+        val bytes = samples * 2
+        val header = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN)
+        header.put("RIFF".toByteArray()).putInt(36 + bytes).put("WAVEfmt ".toByteArray()).putInt(16)
+            .putShort(1).putShort(1).putInt(rate).putInt(rate * 2).putShort(2).putShort(16)
             .put("data".toByteArray()).putInt(bytes)
-        file.outputStream().buffered().use{out->
-            out.write(header.array());val buf=ByteBuffer.allocate(8192).order(ByteOrder.LITTLE_ENDIAN)
-            pcm.samples.forEachIndexed{i,s->
-                if(i%4096==0)currentCoroutineContext().ensureActive()
-                buf.putShort((s.coerceIn(-1f,1f)*32767).roundToInt().toShort())
-                if(!buf.hasRemaining()){out.write(buf.array());buf.clear()}
-            };out.write(buf.array(),0,buf.position())
+        DataInputStream(pcm.inputStream().buffered()).use { input ->
+            file.outputStream().buffered().use { out ->
+                out.write(header.array())
+                val buffer = ByteBuffer.allocate(8192).order(ByteOrder.LITTLE_ENDIAN)
+                repeat(samples) { i ->
+                    if (i % 4096 == 0) currentCoroutineContext().ensureActive()
+                    val sample = (input.readFloat() * scale).coerceIn(-1.0, 1.0)
+                    buffer.putShort((sample * 32767).roundToInt().toShort())
+                    if (!buffer.hasRemaining()) {
+                        out.write(buffer.array())
+                        buffer.clear()
+                    }
+                }
+                out.write(buffer.array(), 0, buffer.position())
+            }
         }
     }
     private suspend fun saveMovie(output:File):Uri{

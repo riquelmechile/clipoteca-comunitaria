@@ -155,9 +155,11 @@ internal object UpdateStore {
 
     fun initialize(context: Context) {
         val settings = prefs(context)
+        val active = context.packageManager.packageInstaller.mySessions.any { it.isActive }
+        if (!active) settings.edit().remove(PREVIOUS).apply()
         state.update {
             it.copy(
-                installing = settings.contains(PREVIOUS),
+                installing = active && settings.contains(PREVIOUS),
                 error = settings.getString(INSTALL_ERROR, null) ?: it.error
             )
         }

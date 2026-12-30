@@ -10,7 +10,11 @@ object Timeline {
         val min = if (type == "outro") 3.5 else 4 * beat
         return round(max(ceil((duration+extra)/beat-1e-9),ceil(min/beat-1e-9))*beat*1e6)/1e6
     }
-    fun build(script: Script, durations: List<Double>): List<Cut> {
+    fun build(script: Script, durations: List<Double>): List<Cut> = buildFor(script, durations, 60.0)
+
+    fun buildApp(script: Script, durations: List<Double>): List<Cut> = buildFor(script, durations, 300.0)
+
+    private fun buildFor(script: Script, durations: List<Double>, limit: Double): List<Cut> {
         require(durations.size == script.scenes.size)
         var start = 0.0
         val cuts = script.scenes.zip(durations).map { (scene,duration) ->
@@ -19,7 +23,7 @@ object Timeline {
             val spans = words.mapIndexed { i,w -> Word(w,0.3+duration*i/words.size,0.3+duration*(i+1)/words.size) }
             Cut(scene,start,len,start+0.3,spans).also { start += len }
         }
-        require(start <= 60.0+1e-6) { "Guion supera 60 s" }
+        require(start <= limit + 1e-6) { "Guion supera ${limit.toInt()} s" }
         return cuts
     }
 }

@@ -1,4 +1,4 @@
-# Clipoteca Android A1b
+# Clipoteca Android
 
 Prototipo de render local con Compose, Media3 Transformer y voz Supertonic 3
 int8 mediante sherpa-onnx 2.0.4. El modelo se instala al primer uso con
@@ -29,7 +29,7 @@ Para pruebas aisladas, descarga el artefacto APK del check Android.
 Para actualizar conservando datos, utiliza el release `android` firmado
 con la clave estable cuando esté disponible.
 
-1. Abre Clipoteca. Edita las tres escenas o usa los ejemplos.
+1. Abre Clipoteca. Edita el guion o usa los ejemplos.
 2. Selecciona biblioteca, video o foto. La biblioteca busca por términos y
    valida duración, tamaño y SHA-256; no importa clips.
 3. Renderiza y acepta la licencia del modelo si corresponde. Puedes cancelar.
@@ -71,3 +71,39 @@ se necesita una variante sin este actualizador externo.
 Gradle toma versionCode de -PversionCode, GITHUB_RUN_NUMBER o 1,
 en ese orden; versionName de -PversionName o 0.1.<versionCode>.
 -PupdatesUrl reemplaza el prefijo HTTPS del release (terminado en /).
+
+## A2a: guion libre y formatos
+
+La app acepta 1–80 escenas y 300 s reales; el contrato del pipeline sigue
+siendo 3–12 escenas y 60 s. Para una sola escena se usa intro. El cálculo
+previo es estimado por palabras, velocidad y ajuste al pulso; la voz real
+determina el límite definitivo. El editor guarda el borrador local, incluidas
+referencias a medios personales; si Android revoca el permiso hay que elegirlos
+otra vez. Se importa/exporta JSON, sin exportar las URI privadas. La búsqueda
+usa términos de la escena; el identificador de medio importado no garantiza
+una resolución exacta por ID.
+
+Formatos: 9:16 (1080×1920), 16:9 (1920×1080) a 6 Mbps y 1:1
+(1080×1080) a 4 Mbps; AAC solicitado a 96 kbps. Las fotos se preparan a
+1,42 veces la geometría, sin ampliar el original. Los clips se recortan
+para llenar el formato. El audio se escribe a archivos PCM por escena,
+se mezcla secuencialmente, se mide y limita por bloques de 5 ms con
+liberación de 100 ms. Puede hacer pasadas extra para ajustar sonoridad;
+la corrección final se aplica al WAV. La tasa efectiva depende del códec.
+Los videos largos concatenan clips distintos por escena cuando hay candidatos,
+y prefieren los no usados. Si faltan medios, se informa el error. Se estima
+espacio antes de iniciar y tras sintetizar; se liberan fuentes, PCM y WAV
+al dejar de usarlos; los preparados se conservan hasta la composición.
+
+Dato real A1c, 0.1.8, Galaxy Z Fold7 (Android 17, 10,8 GiB): 3 escenas,
+13,5 s de video en 13,088 s. Carga 0,612 s; voz 2,963 s para 9,9 s de audio;
+descarga 4,742 s; preparación 2,236 s; mezcla 0,389 s; AAC 0,302 s;
+composición 1,770 s; guardar 0,054 s; temperatura 0→0; MP4 14,285 MiB,
+−20,293 LUFS y −1,000 dBTP. Banco, frase 3,114 s: 5/2 0,529 s,
+8/2 0,723 s, 5/4 0,881 s y 8/4 0,703 s. A2a usa 2 hilos y calentamiento
+antes de medir. No se extrapola esta medición como garantía de rendimiento.
+
+Pendiente en teléfono: guiones de 1 y 80 escenas, 300 s, tres formatos,
+voz/sonoridad y pico después de AAC, espacio real, cancelación en cada etapa,
+reapertura del borrador, permisos revocados, reutilización de biblioteca,
+calor sostenido y actualización con confirmación abandonada.

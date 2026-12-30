@@ -19,12 +19,21 @@ import kotlinx.serialization.json.Json
     val title: String, val aspect: String, val scenes: List<Scene>,
     val language: String = "es", val music: Music = Music(), val voice: Voice = Voice()
 ) {
-    fun validate(): Script {
-        require(title.length in 1..120 && aspect in listOf("9:16","16:9","1:1") && language == "es")
-        require(scenes.size in 3..12 && scenes.map { it.id }.distinct().size == scenes.size)
+    fun validate(): Script = validateFor(3..12)
+
+    fun validateApp(): Script = validateFor(1..80)
+
+    private fun validateFor(count: IntRange): Script {
+        require(title.length in 1..120 && aspect in listOf("9:16", "16:9", "1:1") && language == "es") {
+            "Título, formato o idioma inválido"
+        }
+        require(scenes.size in count && scenes.map { it.id }.distinct().size == scenes.size) {
+            "Cantidad de escenas fuera de ${count.first} a ${count.last}, o identificadores repetidos"
+        }
         require(music.bpm in 60..180 && music.mood in listOf("upbeat","chill","epic"))
         require(voice.voice.matches(Regex("[MF][1-5]")) && voice.speed in 0.8..1.5)
-        scenes.forEach { s ->
+        scenes.forEachIndexed { index, s ->
+            try {
             require(s.id.matches(Regex("[a-zA-Z0-9_-]{1,64}")) && s.type in listOf("intro","fact","outro"))
             require(s.title.length <= 60 && s.say.length in 1..400 && s.sub.length <= 80)
             require(s.caption == null || s.caption.length in 1..400)
@@ -32,10 +41,19 @@ import kotlinx.serialization.json.Json
             if (s.media == null || s.onError == "search") require(s.query != null && !s.prompt.isNullOrEmpty())
             s.query?.let { require(it.es.size in 1..4 && it.en.size in 1..6 && (it.es + it.en).all { q -> q.length in 1..80 }) }
             s.media?.let { require(it.motion in Motion.modes && it.framing in listOf("cover","contain")) }
+            } catch (e: IllegalArgumentException) {
+                throw IllegalArgumentException(
+                    "Escena ${index + 1}: revisa identificador, narración, texto, consulta y medio",
+                    e
+                )
+            }
         }
         return this
     }
-    companion object { fun parse(text: String) = Json.decodeFromString<Script>(text).validate() }
+    companion object {
+        fun parse(text: String) = Json.decodeFromString<Script>(text).validate()
+        fun parseApp(text: String) = Json.decodeFromString<Script>(text).validateApp()
+    }
 }
 data class Capabilities(val necesitaRed: Boolean, val entregaTiemposPorPalabra: Boolean, val tieneCosto: Boolean)
 interface MotorGuion { val capabilities: Capabilities; fun script(): Script }

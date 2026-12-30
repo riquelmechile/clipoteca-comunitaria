@@ -1,18 +1,36 @@
 package io.github.riquelmechile.clipoteca
 
 import android.net.Uri
+import android.content.Context
+import kotlinx.serialization.json.*
+import java.util.UUID
 import io.github.riquelmechile.clipoteca.core.*
 import kotlinx.coroutines.flow.MutableStateFlow
 
-enum class Source { BIBLIOTECA, VIDEO, FOTO }
+enum class Source(val label: String) {
+    BIBLIOTECA("Biblioteca"), VIDEO("Video propio"), FOTO("Foto")
+}
+
+data class DraftSettings(
+    val title: String = "Paisajes de Chile",
+    val aspect: String = "9:16",
+    val music: Music = Music(),
+    val voice: Voice = Voice()
+)
 data class Input(val scene: Scene, val source: Source=Source.BIBLIOTECA, val uri:Uri?=null,
                  val start:String="0", val motion:String="auto", val framing:String="cover", val search:String="")
 data class Request(
     val inputs: List<Input>,
     val allowSilence: Boolean = false,
-    val benchmark: Boolean = false
+    val benchmark: Boolean = false,
+    val settings: DraftSettings = DraftSettings()
 ) {
-    fun script():Script = Script("Paisajes de Chile","9:16",inputs.map { it.scene }).validate()
+    fun rawScript(): Script = Script(
+        settings.title, settings.aspect, AppVideo.position(inputs.map { it.scene }),
+        music = settings.music, voice = settings.voice
+    )
+
+    fun script(): Script = rawScript().validateApp()
 }
 data class VoiceTiming(
     val line: String,
@@ -28,12 +46,76 @@ data class VoiceTiming(
 data class VoiceBenchmark(val rows: List<VoiceTiming>, val thermalStart: Int?, val thermalEnd: Int?)
 data class Measurement(val seconds:Map<String,Double>,val model:String,val android:String,val ramBytes:Long,
                        val thermalStart:Int?,val thermalEnd:Int?,val bytes:Long,val voice:String,
-                       val lufs: Double?, val peakDb: Double?, val voiceTimings: List<VoiceTiming> = emptyList())
+                       val lufs: Double?, val peakDb: Double?, val voiceTimings: List<VoiceTiming> = emptyList(),
+                       val aspect: String = "9:16", val sceneCount: Int = 0, val duration: Double = 0.0,
+                       val reusedScenes: Int = 0, val thermalStages: Map<String, Int> = emptyMap())
 data class RenderState(val stage:String="", val running:Boolean=false,val progress:Float=0f,
                        val error:String?=null,val movie:Uri?=null,val measurement: Measurement? = null, val benchmark: VoiceBenchmark? = null)
 object RenderStore {
     val state=MutableStateFlow(RenderState())
     var pending:Request?=null
+    val settings = MutableStateFlow(DraftSettings())
+    var draftError: String? = null
+        private set
+    private var initialized = false
+
+    fun initialize(context: Context) {
+        if (initialized) return
+        initialized = true
+        val text = context.getSharedPreferences("draft", Context.MODE_PRIVATE).getString("json", null) ?: return
+        try {
+            val root = Json.parseToJsonElement(text).jsonObject
+            val script = Json.decodeFromJsonElement(Script.serializer(), root.getValue("script"))
+            val local = root.getValue("local").jsonArray
+            require(script.scenes.size in 1..AppVideo.MAX_SCENES && local.size == script.scenes.size)
+            settings.value = DraftSettings(script.title, script.aspect, script.music, script.voice)
+            inputs.value = script.scenes.mapIndexed { i, scene ->
+                val data = local[i].jsonObject
+                val source = Source.valueOf(data.getValue("source").jsonPrimitive.content)
+                val uri = data["uri"]?.jsonPrimitive?.contentOrNull?.let(Uri::parse)
+                Input(scene, source, uri, data.getValue("start").jsonPrimitive.content,
+                    data.getValue("motion").jsonPrimitive.content,
+                    data.getValue("framing").jsonPrimitive.content,
+                    data.getValue("search").jsonPrimitive.content)
+            }
+        } catch (_: Exception) {
+            draftError = "No se pudo recuperar el borrador anterior"
+        }
+    }
+
+    fun save(context: Context) {
+        val request = Request(inputs.value, settings = settings.value)
+        val data = buildJsonObject {
+            put("script", Json.encodeToJsonElement(Script.serializer(), request.rawScript()))
+            putJsonArray("local") {
+                request.inputs.forEach { input ->
+                    add(buildJsonObject {
+                        put("source", input.source.name)
+                        put("uri", input.uri?.toString()?.let { JsonPrimitive(it) } ?: JsonNull)
+                        put("start", input.start)
+                        put("motion", input.motion)
+                        put("framing", input.framing)
+                        put("search", input.search)
+                    })
+                }
+            }
+        }
+        context.getSharedPreferences("draft", Context.MODE_PRIVATE).edit().putString("json", data.toString()).apply()
+    }
+
+    fun newInput(): Input = Input(
+        Scene(UUID.randomUUID().toString(), "fact", "", "", query = Query(listOf("paisaje"), listOf("landscape")),
+            prompt = "Paisaje"),
+        search = "paisaje"
+    )
+
+    fun importScript(script: Script) {
+        settings.value = DraftSettings(script.title, script.aspect, script.music, script.voice)
+        inputs.value = script.scenes.map { scene ->
+            Input(scene, search = scene.query?.es?.firstOrNull() ?: scene.media?.ref ?: scene.title,
+                motion = scene.media?.motion ?: "auto", framing = scene.media?.framing ?: "cover")
+        }
+    }
     val inputs=MutableStateFlow(listOf(
         Input(Scene("valparaiso","intro","Valparaíso","Valparaíso se extiende entre cerros y el mar.",query=Query(listOf("Valparaíso puerto"),listOf("Valparaiso Chile port")),prompt="Puerto"),search="Valparaíso"),
         Input(Scene("atacama","fact","Atacama","El desierto de Atacama tiene paisajes de sal y roca.",query=Query(listOf("Atacama salar"),listOf("Atacama salt flats")),prompt="Desierto"),search="Atacama"),
