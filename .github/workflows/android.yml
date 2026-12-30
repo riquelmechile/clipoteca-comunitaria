@@ -1,13 +1,11 @@
 name: Android
 on:
+  # Solo en PR que tocan Android: el resultado verde del PR vale para main,
+  # asi que no se vuelve a compilar despues del merge.
   pull_request:
     paths:
       - "android/**"
-      - ".github/workflows/android.yml"
-  push:
-    branches: [main]
-    paths:
-      - "android/**"
+      - "docs/ejemplos/**"
       - ".github/workflows/android.yml"
   workflow_dispatch:
 concurrency:
