@@ -31,8 +31,22 @@ import java.io.File
 import java.util.Locale
 
 @androidx.annotation.OptIn(UnstableApi::class)
-class MainActivity:ComponentActivity(){
-    override fun onCreate(savedInstanceState:Bundle?){super.onCreate(savedInstanceState);setContent{MaterialTheme{Surface(Modifier.fillMaxSize()){App()}}}}
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        UpdateStore.initialize(applicationContext)
+        scheduleUpdateChecks(applicationContext)
+        setContent {
+            MaterialTheme {
+                Surface(Modifier.fillMaxSize()) { App() }
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        UpdateStore.check(applicationContext, manual = false)
+    }
 }
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -40,11 +54,14 @@ private fun App(){
     val context=LocalContext.current
     val state by RenderStore.state.collectAsState()
     val inputs by RenderStore.inputs.collectAsState()
+    val update by UpdateStore.state.collectAsState()
+    val canRender = !state.running && !update.busy
     var tab by remember { mutableStateOf("Guion") }
     var notice by remember { mutableStateOf<String?>(null) }
     val notification = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
     var consent by remember { mutableStateOf<Request?>(null) }
     fun launch(request: Request) {
+        if (RenderStore.state.value.running || UpdateStore.state.value.busy) return
         try {
             RenderStore.pending = request
             RenderStore.state.value = RenderState("Iniciando", true)
@@ -75,6 +92,11 @@ private fun App(){
             style = MaterialTheme.typography.bodySmall
         )
         Spacer(Modifier.height(8.dp))
+        UpdateCard(update, state.running)
+        if (update.feed == null && tab != "Acerca de") {
+            update.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            if (update.installing) Text("La app se cerrará sola. Te avisaremos cuando esté lista.")
+        }
         PrimaryScrollableTabRow(selectedTabIndex=listOf("Guion","Render","Resultado","Acerca de").indexOf(tab)){
             for(name in listOf("Guion","Render","Resultado","Acerca de"))Tab(selected=tab==name,onClick={tab=name},text={Text(name)})
         }
@@ -92,7 +114,7 @@ private fun App(){
                         }}
                     }
                 }
-                Button(enabled=!state.running,onClick={
+                Button(enabled=canRender,onClick={
                     try {
                         val req=Request(inputs.toList())
                         req.script()
@@ -102,7 +124,7 @@ private fun App(){
                         notice = e.message ?: "No se pudo iniciar"
                     }
                 }, modifier = Modifier.fillMaxWidth()) { Text("Renderizar") }
-                OutlinedButton(enabled = !state.running, onClick = {
+                OutlinedButton(enabled = canRender, onClick = {
                     chooseVoice(Request(inputs.toList(), benchmark = true))
                 }) { Text("Medir voz") }
             }
@@ -142,11 +164,17 @@ private fun App(){
                 }
             }
             "Acerca de"->Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
-                Text("Clipoteca Comunitaria · MIT",style=MaterialTheme.typography.titleLarge)
+                Text("Clipoteca Comunitaria · MIT", style = MaterialTheme.typography.titleLarge)
+                UpdateAbout(update)
                 Text("Kotlin, AndroidX Compose Material 3 y Media3: Apache-2.0. El prototipo no utiliza FFmpeg. sherpa-onnx 2.0.4 ejecuta la voz en el dispositivo.")
                 Text("Supertonic 3 int8: OpenRAIL-M. Modelo descargado solo con consentimiento; no está incluido en el APK. El uso está sujeto a las restricciones de su licencia; no se considera una licencia MIT ni Apache.")
                 Text("Licencia y restricciones completas del modelo: https://github.com/supertone-inc/supertonic/blob/main/LICENSE")
-                Text("Los medios personales permanecen en el teléfono. La descarga inicial del modelo y la búsqueda y descarga de la biblioteca usan internet; no se aportan clips ni se envían guiones completos. Sin analítica.")
+                Text(
+                    "Los medios personales permanecen en el teléfono. La descarga inicial del modelo y la " +
+                        "búsqueda y descarga de la biblioteca usan internet. La app consulta a GitHub si hay " +
+                        "una versión nueva y la descarga de allí. No se aportan clips ni se envían guiones " +
+                        "completos. Sin analítica."
+                )
             }
         }
     }
@@ -268,9 +296,13 @@ private fun benchmarkJson(benchmark: VoiceBenchmark) = buildJsonObject {
 private fun share(context: Context, m: Measurement) {
     val data=buildJsonObject{
         put("stage_seconds",buildJsonObject{m.seconds.forEach{(key,v)->put(key,v)}})
-        put("device_model",m.model);put("android",m.android);put("ram_bytes",m.ramBytes)
-        put("thermal_start",m.thermalStart?.let{JsonPrimitive(it)}?:JsonNull);put("thermal_end",m.thermalEnd?.let{JsonPrimitive(it)}?:JsonNull)
-        put("mp4_bytes",m.bytes);put("voice",m.voice)
+        put("device_model", m.model)
+        put("android", m.android)
+        put("ram_bytes", m.ramBytes)
+        put("thermal_start", m.thermalStart?.let { JsonPrimitive(it) } ?: JsonNull)
+        put("thermal_end", m.thermalEnd?.let { JsonPrimitive(it) } ?: JsonNull)
+        put("mp4_bytes", m.bytes)
+        put("voice", m.voice)
         put("lufs", m.lufs?.let { JsonPrimitive(it) } ?: JsonNull)
         put("peak_db", m.peakDb?.let { JsonPrimitive(it) } ?: JsonNull)
         put("voice_timings", voiceRows(m.voiceTimings))

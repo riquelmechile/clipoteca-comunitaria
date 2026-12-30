@@ -48,11 +48,40 @@ el original, con transformación antes de la presentación final.
 
 ## Instalación
 
-Descargar el artefacto APK del check Android / apk del PR, descomprimirlo e
-instalarlo con adb o el instalador de Android. Cada corrida CI utiliza una
-clave de depuración nueva: desinstalar la aplicación anterior antes de
-instalar otra compilación (se eliminan sus datos privados y modelo).
-Tamaño APK A1b: pendiente del CI.
+Para pruebas aisladas se puede descargar el artefacto APK del check Android.
+A1b compiló en la corrida 52788230024 y su APK midió 32.207.831 bytes
+según el coordinador. La actualización sin desinstalar requiere el release
+android con firma estable.
+
+## Actualizaciones dentro de la app (A1c)
+
+La app consulta `latest.json` del release fijo `android` en GitHub:
+al abrirla, al volver al primer plano (intervalo mínimo de 15 minutos),
+a demanda en Acerca de y cada 12 horas con WorkManager y conexión.
+El feed contiene versionCode, versionName, notes (opcional), apkUrl, size
+(en bytes) y sha256. Se limita a 64 KiB; la URL debe pertenecer al prefijo
+configurado por UPDATES_URL, el APK no puede superar 200 MiB, y se comprueban
+tamaño, SHA-256, identidad del paquete y versión antes de entregarlo a Android.
+Un 404 significa que no hay publicación. No se descarga automáticamente:
+el usuario inicia la descarga y puede cancelarla antes de instalar.
+No se instala mientras hay render o medición.
+
+Android solo permite instalar encima de la aplicación si la firma es la misma
+y la versión publicada es mayor (el actualizador rechaza versiones iguales
+o inferiores). Se conservan los datos privados y el modelo de voz. La primera
+vez puede pedir permiso para instalar apps de esta fuente y confirmación;
+desde Android 12, las siguientes pueden pasar sin preguntar si Android lo
+permite. Los avisos requieren permiso de notificaciones cuando corresponde.
+
+Los APK de los checks de un PR siguen firmados con clave de depuración y
+no sirven para actualizar los publicados; los APK del release `android`
+sí, cuando estén publicados con firma estable. Firma y publicación se
+configuran por separado en CI. Para una futura distribución por Google Play
+se necesita una variante sin este actualizador externo.
+
+Gradle toma versionCode de -PversionCode, GITHUB_RUN_NUMBER o 1,
+en ese orden; versionName de -PversionName o 0.1.<versionCode>.
+-PupdatesUrl reemplaza el prefijo HTTPS del release (terminado en /).
 
 ## Verificación pendiente / límites
 

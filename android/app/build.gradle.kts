@@ -58,6 +58,22 @@ val fetchSherpa = tasks.register("fetchSherpa") {
     }
 }
 
+val buildNumberText = providers.gradleProperty("versionCode")
+    .orElse(providers.environmentVariable("GITHUB_RUN_NUMBER"))
+    .orElse("1").get()
+val buildNumber = requireNotNull(buildNumberText.toIntOrNull()?.takeIf { it > 0 }) {
+    "versionCode debe ser un entero positivo: " + buildNumberText
+}
+val buildName = providers.gradleProperty("versionName").orElse("0.1." + buildNumber).get()
+val updatesBase = providers.gradleProperty("updatesUrl")
+    .orElse("https://github.com/riquelmechile/clipoteca-comunitaria/releases/download/android/").get()
+val updatesUri = URI(updatesBase)
+require(
+    updatesBase.startsWith("https://") && updatesBase.endsWith("/") &&
+        updatesUri.host != null && updatesUri.rawQuery == null && updatesUri.rawFragment == null &&
+        updatesUri.userInfo == null && !updatesBase.contains('"') && !updatesBase.contains('\\')
+) { "updatesUrl debe ser una URL HTTPS terminada en /" }
+
 android {
     namespace = "io.github.riquelmechile.clipoteca"
     compileSdk = 36
@@ -65,14 +81,18 @@ android {
         applicationId = "io.github.riquelmechile.clipoteca"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1-a1b"
+        versionCode = buildNumber
+        versionName = buildName
+        buildConfigField("String", "UPDATES_URL", "\"" + updatesBase + "\"")
         ndk { abiFilters += "arm64-v8a" }
     }
     packaging {
         jniLibs.excludes += setOf("**/libsherpa-onnx-c-api.so", "**/libsherpa-onnx-cxx-api.so")
     }
-    buildFeatures { compose = true }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -104,6 +124,7 @@ dependencies {
     implementation(libs.media3.ui)
     implementation("androidx.exifinterface:exifinterface:1.4.1")
     implementation("androidx.core:core-ktx:1.17.0")
+    implementation("androidx.work:work-runtime-ktx:2.12.0")
 }
 val checkNoEspeak = tasks.register("checkNoEspeak") {
     dependsOn("packageRelease")

@@ -27,15 +27,20 @@ internal suspend fun copyBounded(
     limit: Long,
     progress: (Long) -> Unit = {}
 ) {
-    val buf=ByteArray(65536);var total=0L
-    while(true) {
+    val buf = ByteArray(65536)
+    var total = 0L
+    while (true) {
         currentCoroutineContext().ensureActive()
-        val n=input.read(buf); if(n<0)break
-        total+=n;require(total<=limit){"Archivo excede límite"}
+        val n = input.read(buf)
+        if (n < 0) break
+        total += n
+        require(total <= limit) { "Archivo excede límite" }
         output.write(buf, 0, n)
         progress(total)
     }
 }
+internal class DownloadHttpException(val status: Int) : java.io.IOException("Descarga HTTP " + status)
+
 internal suspend fun request(url: String, body: String? = null, consume: suspend (InputStream) -> Unit) {
     require(URL(url).protocol=="https")
     var address=url
@@ -45,7 +50,11 @@ internal suspend fun request(url: String, body: String? = null, consume: suspend
             connectTimeout = 10000
             readTimeout = 20000
             instanceFollowRedirects = false
-            if(body!=null){requestMethod="POST";doOutput=true;setRequestProperty("Content-Type","application/json")}
+            if (body != null) {
+                requestMethod = "POST"
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json")
+            }
         }
         try {
             if(body!=null)connection.outputStream.use { it.write(body.toByteArray()) }
@@ -54,8 +63,9 @@ internal suspend fun request(url: String, body: String? = null, consume: suspend
                 address=URL(URL(address),connection.getHeaderField("Location") ?: error("Redirección inválida")).toString()
                 require(URL(address).protocol=="https")
             } else {
-                require(status == 200) { "Descarga HTTP $status" }
-                connection.inputStream.use { consume(it) };return
+                if (status != 200) throw DownloadHttpException(status)
+                connection.inputStream.use { consume(it) }
+                return
             }
         } finally { connection.disconnect() }
     }
