@@ -25,6 +25,11 @@ internal fun StockPanel(settings: EngineSettings, enabled: Boolean) {
         mode = ClipMode.entries.first { it.label == label }
         settings.setClipMode(mode)
     }
+    var wifi by remember { mutableStateOf(settings.get("stock", "wifiOnly", "true") == "true") }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+        Text("Fuentes externas solo con Wi-Fi", Modifier.weight(1f))
+        Switch(wifi, { wifi = it; settings.set("stock", "wifiOnly", it.toString()) }, enabled = enabled)
+    }
     Text("Biblioteca de Clipoteca · sin clave")
     for (spec in SourceSpec.entries) {
         if (spec.requiresKey) StockCard(settings, spec, enabled)
@@ -39,9 +44,6 @@ internal fun StockPanel(settings: EngineSettings, enabled: Boolean) {
                     enabled = enabled)
             }
         }
-    }
-    for (name in listOf("Bilibili", "RuTube", "OK.ru", "VK Video", "Dzen")) {
-        Text("$name · Próximamente")
     }
 }
 

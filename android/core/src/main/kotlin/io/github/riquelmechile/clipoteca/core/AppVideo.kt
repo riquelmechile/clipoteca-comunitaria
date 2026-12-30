@@ -39,7 +39,7 @@ object AppVideo {
 
     fun requiredBytes(seconds: Double, format: VideoFormat, modelMissing: Boolean): Long {
         // Prepared segments, two final copies, optional cache, and file-backed PCM.
-        val perSecond = 4L * (format.bitrate + AUDIO_BITRATE) / 8 + 800_000
+        val perSecond = (6L * format.bitrate + 4L * AUDIO_BITRATE) / 8 + 800_000
         val reserve = (if (modelMissing) 960L else 640L) * 1024 * 1024
         return ceil(seconds * perSecond).toLong() + reserve
     }

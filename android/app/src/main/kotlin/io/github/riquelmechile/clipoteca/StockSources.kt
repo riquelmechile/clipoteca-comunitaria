@@ -149,11 +149,14 @@ internal class PixabaySource(context: Context, key: String) : StockSource(contex
 internal data class ResolvedClip(val file: File, val credit: ClipCredit)
 
 internal class ClipPool(private val context: Context, settings: EngineSettings,
+    private val convertHls: suspend (File, File, VideoFormat) -> Unit,
     private val progress: (String) -> Unit = {}) {
     private val mode = settings.clipMode()
     private val library = Library(context)
     val warnings = linkedSetOf<String>()
-    private val banks = if (mode == ClipMode.LIBRARY) emptyList() else buildList {
+    private val metered = settings.get("stock", "wifiOnly", "true") == "true" &&
+        context.getSystemService(android.net.ConnectivityManager::class.java)?.isActiveNetworkMetered != false
+    private val banks = if (mode == ClipMode.LIBRARY || metered) emptyList() else buildList {
         for (spec in SourceSpec.entries) {
             if (!settings.sourceEnabled(spec)) continue
             val key = try {
@@ -164,6 +167,9 @@ internal class ClipPool(private val context: Context, settings: EngineSettings,
             }
             if (!spec.requiresKey || key.isNotBlank()) add(spec.create(context, key))
         }
+    }
+    init {
+        if (metered && mode != ClipMode.LIBRARY) warnings += "Fuentes externas: red de uso medido"
     }
     private val memory = mutableMapOf<Triple<String, String, String>, List<StockClip>>()
 
@@ -258,10 +264,24 @@ internal class ClipPool(private val context: Context, settings: EngineSettings,
                     var success = false
                     try {
                         require(StatFs(dir.path).availableBytes > StockClips.MAX_BYTES + 32L * 1024 * 1024)
-                        request(file.url) { input ->
-                            local.outputStream().use { copyBounded(input, it, StockClips.MAX_BYTES) }
+                        if (file.hls) {
+                            val ts = File.createTempFile("stock-", ".ts", dir)
+                            try {
+                                val seconds = downloadHls(file, ts, remaining / 1000.0, deadline)
+                                require(seconds * 1000 >= minOf(size, 38_000L))
+                                local.delete()
+                                convertHls(ts, local, format)
+                            } finally {
+                                ts.delete()
+                            }
+                        } else if (file.hosts.isNotEmpty()) {
+                            scopedDownload(file, local, deadline)
+                        } else {
+                            request(file.url) { input ->
+                                local.outputStream().use { copyBounded(input, it, StockClips.MAX_BYTES) }
+                            }
                         }
-                        require(durationMs(local) >= size)
+                        require(durationMs(local) >= if (file.hls) minOf(size, 38_000L) else size)
                         used.add(clip.credit.key)
                         success = true
                         return ResolvedClip(local, clip.credit)

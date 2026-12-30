@@ -17,17 +17,24 @@ internal enum class SourceSpec(val label: String, val requiresKey: Boolean, val 
     ARCHIVE("Internet Archive", false, "Archivo histórico audiovisual"),
     CONGRESS("Library of Congress", false, "Archivo audiovisual público"),
     EUROPEANA("Europeana", true, "Patrimonio cultural europeo"),
-    NARA("NARA", true, "Archivo nacional de Estados Unidos");
+    NARA("NARA", true, "Archivo nacional de Estados Unidos"),
+    RUTUBE("RuTube", false, EXPERIMENTAL),
+    OK("OK.ru", false, EXPERIMENTAL),
+    VK("VK Video", false, EXPERIMENTAL),
+    DZEN("Dzen", false, EXPERIMENTAL),
+    BILIBILI("Bilibili", false, EXPERIMENTAL);
 
     fun create(context: Context, key: String): StockSource = when (this) {
         PEXELS -> PexelsSource(context, key)
         PIXABAY -> PixabaySource(context, key)
+        RUTUBE, OK, VK, DZEN, BILIBILI -> ExperimentalSource(context, this)
         else -> ArchiveSource(context, key, this)
     }
 }
 
 internal fun EngineSettings.sourceEnabled(spec: SourceSpec): Boolean =
-    get(spec.name, "enabled", if (!spec.requiresKey || get(spec.name, "secret").isNotBlank()) "true" else "false") ==
+    get(spec.name, "enabled", if (spec.description != EXPERIMENTAL && (!spec.requiresKey || get(spec.name, "secret").isNotBlank()))
+        "true" else "false") ==
         "true"
 
 private class ArchiveSource(context: Context, key: String, private val spec: SourceSpec) :

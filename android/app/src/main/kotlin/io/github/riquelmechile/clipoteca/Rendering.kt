@@ -225,9 +225,12 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
             val total = cuts.sumOf { it.length }
             space(total)
             val used = mutableSetOf<String>()
-            val pool = ClipPool(context, EngineSettings(context)) { source ->
-                progress("Buscando en $source", 0.43f)
-            }
+            val pool = ClipPool(context, EngineSettings(context), convertHls = { ts, mp4, fmt ->
+                val edited = EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(ts)))
+                    .setRemoveAudio(true).build()
+                val sequence = EditedMediaItemSequence.withVideoFrom(listOf(edited))
+                export(Composition.Builder(listOf(sequence)).build(), mp4, fmt, prepared = true)
+            }) { source -> progress("Buscando en $source", 0.43f) }
             val credits = linkedMapOf<String, ClipCredit>()
             val video = mutableListOf<EditedMediaItem>()
             val sceneResults = mutableListOf<SceneResult>()
@@ -338,7 +341,7 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
                     val intermediate = File(dir, "prepared-$i-$offsetMs.mp4")
                     val sequence = EditedMediaItemSequence.withVideoFrom(listOf(edited.build()))
                     try {
-                        export(Composition.Builder(listOf(sequence)).build(), intermediate, format)
+                        export(Composition.Builder(listOf(sequence)).build(), intermediate, format, prepared = true)
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
@@ -403,14 +406,16 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
         }
     }
 
-    private suspend fun export(composition: Composition, dest: File, format: VideoFormat? = null) =
+    private suspend fun export(
+        composition: Composition, dest: File, format: VideoFormat? = null, prepared: Boolean = false,
+    ) =
         withContext(Dispatchers.Main.immediate) {
         suspendCancellableCoroutine<Unit>{ cont->
             val builder = Transformer.Builder(context).setVideoMimeType(MimeTypes.VIDEO_H264)
                 .setAudioMimeType(MimeTypes.AUDIO_AAC)
             if (format != null) {
                 builder.setEncoderFactory(DefaultEncoderFactory.Builder(context)
-                    .setRequestedVideoEncoderSettings(VideoEncoderSettings.Builder().setBitrate(format.bitrate).build())
+                    .setRequestedVideoEncoderSettings(VideoEncoderSettings.Builder().setBitrate(format.bitrate * if (prepared) 2 else 1).build())
                     .setRequestedAudioEncoderSettings(AudioEncoderSettings.Builder()
                         .setBitrate(AppVideo.AUDIO_BITRATE).build()).build())
             }

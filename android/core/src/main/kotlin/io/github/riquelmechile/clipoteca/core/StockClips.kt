@@ -17,7 +17,15 @@ data class ClipCredit(
 }
 
 @Serializable
-data class StockFile(val url: String, val width: Int, val height: Int, val bytes: Long = 0) {
+data class StockFile(
+    val url: String,
+    val width: Int,
+    val height: Int,
+    val bytes: Long = 0,
+    val headers: Map<String, String> = emptyMap(),
+    val hosts: List<String> = emptyList(),
+    val hls: Boolean = false,
+) {
     val pixels: Long get() = width.toLong() * height
 }
 
@@ -51,7 +59,7 @@ object StockClips {
 
     fun choose(files: List<StockFile>, orientation: String): StockFile? {
         val valid = files.filter {
-            directUrl(it.url) && it.width >= 0 && it.height >= 0 && it.bytes in 0..MAX_BYTES
+            (if (it.hosts.isEmpty()) directUrl(it.url) else Hls.allowed(it.url, it.hosts)) && it.width >= 0 && it.height >= 0 && it.bytes in 0..MAX_BYTES
         }
         fun matches(file: StockFile): Boolean = file.width > 0 && file.height > 0 && when (orientation) {
             "portrait" -> file.height > file.width
@@ -61,6 +69,7 @@ object StockClips {
         val pool = valid.filter(::matches).ifEmpty {
             valid.filter { it.width > 0 && it.height > 0 && it.width > it.height }
         }.ifEmpty { valid.filter { it.width == 0 || it.height == 0 } }
+        pool.firstOrNull { it.hls }?.let { return it }
         val hd = pool.filter { minOf(it.width, it.height) >= 1080 }
         // A Full HD file is preferred to 4K even when a 4K byte estimate is missing.
         return hd.minWithOrNull(compareBy<StockFile> { it.pixels }.thenBy {

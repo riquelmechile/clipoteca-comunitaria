@@ -28,7 +28,7 @@ Solo biblioteca es el valor inicial; Biblioteca y después fuentes y Solo fuente
 externas. Solo se envían las frases de búsqueda de la escena a las fuentes activas y, si corresponde,
 la clave de esa fuente. Las claves se guardan cifradas y nunca se incluyen en los recibos.
 Las búsquedas se guardan 24 horas; los archivos se descargan exclusivamente por HTTPS, con límite
-de 120 MiB. No se envían credenciales de API en las descargas de medios.
+de 300 MiB. No se envían credenciales de API en las descargas de medios.
 
 | Fuente | Estado Android |
 |---|---|
@@ -43,11 +43,11 @@ de 120 MiB. No se envían credenciales de API en las descargas de medios.
 | Library of Congress | Disponible sin clave |
 | Europeana | Disponible con clave |
 | NARA | Disponible con clave |
-| Bilibili | Próximamente |
-| RuTube | Próximamente |
-| OK.ru | Próximamente |
-| VK Video | Próximamente |
-| Dzen | Próximamente |
+| Bilibili | Experimental, apagada por defecto |
+| RuTube | Experimental, apagada por defecto |
+| OK.ru | Experimental, apagada por defecto |
+| VK Video | Experimental, apagada por defecto |
+| Dzen | Experimental, apagada por defecto |
 | YouTube | No entrega archivo |
 | DPLA | No entrega archivo |
 | Smithsonian | No entrega archivo |
@@ -66,3 +66,14 @@ No se han comprobado llamadas reales a proveedores, autenticación, cuotas, form
 rendimiento de composición ni aceptación en Fold7. La búsqueda de categorías geográficas de Wikimedia
 y paginación adicional de fuentes no se incluyen. Internet Archive conserva la búsqueda en dos etapas
 y selección de derivados, sin portar toda la puntuación de relevancia ni validación del eco de consulta.
+
+Las cinco fuentes experimentales se activan manualmente. Las consultas y los identificadores
+se envían a la fuente elegida; VK obtiene un token anónimo en memoria, Dzen guarda cookies
+en memoria y Bilibili firma las peticiones con las llaves públicas de navegación WBI.
+Los medios llevan Referer cuando corresponde, no claves personales. El modo de red sin
+uso medido está activo inicialmente (Android puede clasificar Wi-Fi como red medida).
+HLS admite listas HTTPS sin cifrado, mapas ni rangos de bytes, elige una variante y descarga
+segmentos MPEG-TS de una ventana acotada, hasta 40 s y 300 MiB. El teléfono concatena los
+segmentos y convierte a MP4 mediante Media3 sin FFmpeg. Se comprueban los hosts permitidos
+antes de cada descarga; no se siguen redirecciones de medios a hosts arbitrarios.
+No se han probado los cinco proveedores en red chilena ni el decodificador TS en Fold7.

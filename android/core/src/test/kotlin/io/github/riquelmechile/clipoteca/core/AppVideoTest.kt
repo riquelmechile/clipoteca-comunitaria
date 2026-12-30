@@ -27,6 +27,7 @@ class AppVideoTest {
     @Test fun storageBudget() {
         val format = VideoFormat.VERTICAL
         val bytes = AppVideo.requiredBytes(600.0, format, false)
+        assertEquals(600L * 5_348_000 + 640L * 1024 * 1024, bytes)
         assertEquals(600.0, AppVideo.availableSeconds(bytes, format, false), 0.001)
         assertEquals(0.0, AppVideo.availableSeconds(0, format, false))
         assertEquals(AppVideo.MAX_SECONDS, AppVideo.availableSeconds(Long.MAX_VALUE, format, false))
