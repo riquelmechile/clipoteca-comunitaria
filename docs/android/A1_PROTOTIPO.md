@@ -60,3 +60,13 @@ antes de habilitar voz.
   privado por política de permisos.
 - Verificación de licencia/transitivas, prueba 16 KiB y benchmark TTS bloqueados.
 - El workflow CI se entrega en descripción de PR para que el coordinador lo agregue.
+
+## Smoke local ejecutado
+
+Con kotlinc-jvm 1.9.0 y JDK 21 se compilaron Loudness.kt y Timeline.kt con
+stubs mínimos de Pcm/Scene/Script/Music (sin serialización). Los blobs de ambos
+archivos compilados se compararon por git hash-object con GitHub y coinciden:
+67376795ccf6dfe21604826ca397540a02a625a5 y e65b1ece07a8bcde96f9a76d2da1da7069014f19.
+Pasaron los casos de timeline, motion y seno de 1 kHz: -23.003613 LUFS de entrada,
+-14.000000 LUFS de salida, -10.996386 dBTP estimado, y silencio sin LUFS.
+Esto no reemplaza la suite Gradle, la carga real de ejemplos ni el APK.

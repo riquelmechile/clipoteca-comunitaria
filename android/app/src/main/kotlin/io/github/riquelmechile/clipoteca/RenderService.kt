@@ -17,7 +17,7 @@ class RenderService:Service(){
         val request=RenderStore.pending
         RenderStore.pending=null
         if(request==null){stopSelf();return START_NOT_STICKY}
-        val manager=getSystemService(NotificationManager::class.java)
+        val manager=requireNotNull(getSystemService(NotificationManager::class.java))
         manager.createNotificationChannel(NotificationChannel("render","Render Clipoteca",NotificationManager.IMPORTANCE_LOW))
         val open=PendingIntent.getActivity(this,0,Intent(this,MainActivity::class.java),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val cancel=PendingIntent.getService(this,1,Intent(this,RenderService::class.java).setAction("cancel"),PendingIntent.FLAG_IMMUTABLE)

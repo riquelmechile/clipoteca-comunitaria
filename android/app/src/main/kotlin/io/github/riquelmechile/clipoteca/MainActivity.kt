@@ -34,6 +34,7 @@ import java.util.Locale
 class MainActivity:ComponentActivity(){
     override fun onCreate(savedInstanceState:Bundle?){super.onCreate(savedInstanceState);setContent{MaterialTheme{Surface(Modifier.fillMaxSize()){App()}}}}
 }
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun App(){
     val context=LocalContext.current

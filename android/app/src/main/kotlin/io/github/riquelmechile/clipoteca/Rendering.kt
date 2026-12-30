@@ -61,7 +61,7 @@ private class SceneOverlay(private val cut:Cut):CanvasOverlay(true) {
 internal class Renderer(private val context:Context,private val stage:(String,Float)->Unit) {
     private val voice:MotorVoz=SilenceVoice()
     private val clock=Timings()
-    private val power=context.getSystemService(PowerManager::class.java)
+    private val power=requireNotNull(context.getSystemService(PowerManager::class.java))
     private fun thermal():Int?=if(Build.VERSION.SDK_INT>=29)power.currentThermalStatus else null
     suspend fun run(req:Request):Pair<Uri,Measurement> {
         val dir=File(context.cacheDir,"render-"+UUID.randomUUID()).apply{mkdirs()}
@@ -140,7 +140,7 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
             val wav=File(dir,"voice.wav")
             withContext(Dispatchers.IO){writeWav(wav,mixed)}
             val level=withContext(Dispatchers.Default){Loudness.integrated(mixed).takeIf{it.isFinite()}}
-            val peak=withContext(Dispatchers.Default){Loudness.peak(mixed.samples).takeIf{it>0}?.let{20*log10(it)}}
+            val peak=withContext(Dispatchers.Default){if(mixed.samples.all{it==0f}) null else Loudness.peak(mixed.samples).takeIf{it>0}?.let{20*log10(it)}}
             clock.end("mezcla",mixStart)
             stage("Codificación AAC",.63f)
             val ac=clock.begin()
@@ -159,7 +159,7 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
             val save=clock.begin()
             val uri=withContext(Dispatchers.IO){saveMovie(output)}
             clock.end("guardar",save)
-            val ram=ActivityManager.MemoryInfo().also{context.getSystemService(ActivityManager::class.java).getMemoryInfo(it)}
+            val ram=ActivityManager.MemoryInfo().also{requireNotNull(context.getSystemService(ActivityManager::class.java)).getMemoryInfo(it)}
             val seconds=clock.snapshot().toMutableMap()
             listOf("descarga_clips","lectura_local").forEach { seconds.putIfAbsent(it,0.0) }
             return uri to Measurement(seconds,Build.MODEL,Build.VERSION.RELEASE,ram.totalMem,initial,thermal(),output.length(),voice.label,level,peak)
@@ -209,7 +209,8 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
         val uri=requireNotNull(resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI,values))
         try {
             resolver.openOutputStream(uri)?.use{o->output.inputStream().use{i->copy(i,o)}} ?: error("No se pudo guardar")
-            resolver.update(uri,ContentValues().apply{put(MediaStore.Video.Media.IS_PENDING,0)},null,null)
+            currentCoroutineContext().ensureActive()
+            check(resolver.update(uri,ContentValues().apply{put(MediaStore.Video.Media.IS_PENDING,0)},null,null)==1)
             return uri
         } catch(e:Exception){resolver.delete(uri,null,null);throw e}
     }
