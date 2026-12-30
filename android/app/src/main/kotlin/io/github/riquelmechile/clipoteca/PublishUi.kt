@@ -10,6 +10,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import com.google.mlkit.genai.common.FeatureStatus
 import io.github.riquelmechile.clipoteca.core.ClipCredit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -33,7 +34,9 @@ internal fun PublishPanel(
     ) }
     val motor = settings.scriptDefault()
     var nanoAvailable by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { nanoAvailable = runCatching { NanoEngine.status() == 3 }.getOrDefault(false) }
+    LaunchedEffect(Unit) {
+        nanoAvailable = runCatching { NanoEngine.status().state == FeatureStatus.AVAILABLE }.getOrDefault(false)
+    }
     val configured = motor != ScriptEngine.MANUAL &&
         if (motor == ScriptEngine.NANO) nanoAvailable else runCatching {
             settings.key(motor.name).isNotBlank()
