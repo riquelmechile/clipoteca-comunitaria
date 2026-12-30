@@ -84,7 +84,7 @@ private fun App(){
         if (RenderStore.state.value.running || UpdateStore.state.value.busy) return
         try {
             RenderStore.pending = request
-            RenderStore.state.value = RenderState("Iniciando", true)
+            RenderStore.state.value = RenderStore.state.value.copy(stage = "Iniciando", running = true, error = null)
             ContextCompat.startForegroundService(context, Intent(context, RenderService::class.java))
             tab = "Render"
             if (Build.VERSION.SDK_INT >= 33 &&
@@ -222,6 +222,7 @@ private fun App(){
             }
             "Resultado"->Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
                 if (state.movie == null && state.benchmark == null) Text("Sin resultado todavía")
+                state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 state.movie?.let{VideoPlayer(it)}
                 state.benchmark?.let { benchmark ->
                     Text("Banco de voz · F1, español, velocidad 1,2", style = MaterialTheme.typography.titleLarge)
@@ -249,6 +250,24 @@ private fun App(){
                     }
                     Text("Motor de guion: " + m.scriptEngine)
                     Text("Motor de voz: " + m.voice)
+                    state.movie?.let { movie ->
+                        val last = RenderStore.lastRequest
+                        ScenesPanel(movie, m.scenes, canRender && last != null) { scene ->
+                            val original = last ?: return@ScenesPanel
+                            if (original.inputs.map { it.copy(excluded = emptySet()) } !=
+                                inputs.map { it.copy(excluded = emptySet()) } || original.settings != settings) {
+                                notice = "El guion cambió. Renderiza el borrador antes de cambiar un clip."
+                                return@ScenesPanel
+                            }
+                            val next = inputs.map { input ->
+                                if (input.scene.id == scene.id) input.copy(
+                                    excluded = RenderReuse.discard(input.excluded, scene.clips)) else input
+                            }
+                            saveInputs(next)
+                            launch(original.copy(inputs = next, replaceScene = scene.id))
+                        }
+                    }
+                    m.warnings.forEach { Text(it, color = MaterialTheme.colorScheme.error) }
                     CreditsPanel(m.credits)
                     Text("LUFS: "+(m.lufs?.let{format(it)}?:"N/D (silencio)")+" · dBTP: "+(m.peakDb?.let{format(it)}?:"N/D"))
                     m.seconds.forEach{(label,value)->
@@ -262,6 +281,10 @@ private fun App(){
             "Acerca de"->Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
                 Text("Clipoteca Comunitaria · MIT", style = MaterialTheme.typography.titleLarge)
                 UpdateAbout(update)
+                OutlinedButton(enabled = canRender, onClick = {
+                    LastRenderCache.clear(context)
+                    notice = "Caché borrada"
+                }) { Text("Borrar caché") }
                 Text("Kotlin, AndroidX Compose Material 3 y Media3: Apache-2.0. El prototipo no utiliza FFmpeg. sherpa-onnx 2.0.4 ejecuta la voz en el dispositivo.")
                 Text("Supertonic 3 int8: OpenRAIL-M. Modelo descargado solo con consentimiento; no está incluido en el APK. El uso está sujeto a las restricciones de su licencia; no se considera una licencia MIT ni Apache.")
                 Text("Licencia y restricciones completas del modelo: https://github.com/supertone-inc/supertonic/blob/main/LICENSE")
@@ -350,6 +373,11 @@ private fun SceneEditor(
             Text("Escena ${index + 1} · ${format(estimate)} s", style = MaterialTheme.typography.titleMedium)
             Text(input.scene.title.ifBlank { "Sin título" })
             if (!expanded) Text(input.scene.say.take(90).ifBlank { "Sin narración" })
+            if (input.excluded.isNotEmpty()) {
+                TextButton(enabled = enabled, onClick = { update(input.copy(excluded = emptySet())) }) {
+                    Text("${input.excluded.size} clips descartados · Restablecer")
+                }
+            }
             if (estimate > 20) Text("Escena larga; requerirá varios clips de biblioteca")
             val readable = remember(input.uri) { mediaReadable(context, input.uri) }
             if (input.source != Source.BIBLIOTECA && !readable) {
@@ -469,6 +497,10 @@ private fun share(context: Context, m: Measurement) {
         putJsonArray("credits") {
             m.credits.forEach { add(Json.encodeToJsonElement(ClipCredit.serializer(), it)) }
         }
+        putJsonArray("scenes") {
+            m.scenes.forEach { add(Json.encodeToJsonElement(SceneResult.serializer(), it)) }
+        }
+        putJsonArray("warnings") { m.warnings.forEach { add(JsonPrimitive(it)) } }
         put("lufs", m.lufs?.let { JsonPrimitive(it) } ?: JsonNull)
         put("peak_db", m.peakDb?.let { JsonPrimitive(it) } ?: JsonNull)
         put("voice_timings", voiceRows(m.voiceTimings))

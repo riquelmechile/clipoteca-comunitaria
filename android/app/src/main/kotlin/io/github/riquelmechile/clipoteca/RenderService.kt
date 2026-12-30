@@ -29,11 +29,12 @@ class RenderService:Service(){
         if(Build.VERSION.SDK_INT>=35)startForeground(1,n,ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROCESSING)
         else if(Build.VERSION.SDK_INT>=29)startForeground(1,n,ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
         else startForeground(1,n)
-        RenderStore.state.value=RenderState("Iniciando",true)
+        val previous = RenderStore.state.value
+        RenderStore.state.value = previous.copy(stage = "Iniciando", running = true, error = null)
         job=scope.launch{
             try {
                 val progress: (String, Float) -> Unit = { label, p ->
-                    RenderStore.state.value = RenderState(label, true, p)
+                    RenderStore.state.value = previous.copy(stage = label, running = true, progress = p, error = null)
                     manager.notify(1, notification(label, p))
                 }
                 if (request.benchmark) {
@@ -41,10 +42,18 @@ class RenderService:Service(){
                     RenderStore.state.value = RenderState("Resultado", false, 1f, benchmark = result)
                 } else {
                     val (uri, measurement) = Renderer(this@RenderService, progress).run(request)
+                    RenderStore.lastRequest = request.copy(replaceScene = null)
                     RenderStore.state.value = RenderState("Resultado", false, 1f, movie = uri, measurement = measurement)
                 }
-            } catch(e:CancellationException){RenderStore.state.value=RenderState("Cancelado")}
-            catch(e:Exception){RenderStore.state.value=RenderState("Falló",error="No se completó el render: "+e.javaClass.simpleName+(if(e is IllegalArgumentException) ": "+e.message.orEmpty().take(240) else ""))}
+            } catch (e: CancellationException) {
+                RenderStore.state.value = previous.copy(stage = "Cancelado", running = false)
+            }
+            catch (e: Exception) {
+                val message = if (e is StockError) e.message else
+                    "No se completó el render: " + e.javaClass.simpleName +
+                        if (e is IllegalArgumentException) ": " + e.message.orEmpty().take(240) else ""
+                RenderStore.state.value = previous.copy(stage = "Falló", running = false, error = message)
+            }
             finally{stopForeground(STOP_FOREGROUND_REMOVE);stopSelf()}
         }
         return START_NOT_STICKY

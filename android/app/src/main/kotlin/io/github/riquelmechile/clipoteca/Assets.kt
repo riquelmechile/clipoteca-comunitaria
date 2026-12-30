@@ -50,6 +50,7 @@ internal suspend fun request(url: String, body: String? = null, consume: suspend
             connectTimeout = 10000
             readTimeout = 20000
             instanceFollowRedirects = false
+            setRequestProperty("User-Agent", STOCK_USER_AGENT)
             if (body != null) {
                 requestMethod = "POST"
                 doOutput = true
@@ -207,7 +208,7 @@ class Library(private val context: Context) : FuenteClips {
                 .filter { it.duration.isFinite() && it.duration * 1000 >= minimumMs }
                 .sortedByDescending { it.pixels }
             for (clip in candidates) {
-                if (clip.id in excluded) continue
+                if (clip.id in excluded || !RenderReuse.allowed(clip.credit, excluded)) continue
                 if (clip.credit.key in used) repeated.putIfAbsent(clip.id, clip)
                 else attempt(clip)?.let { return@withContext it }
             }
@@ -221,11 +222,14 @@ class Library(private val context: Context) : FuenteClips {
     }
 }
 
+internal fun phrasesFor(input: Input): List<String> =
+    listOf(input.search) + input.scene.query?.es.orEmpty() + input.scene.query?.en.orEmpty()
+
 internal fun queriesFor(input: Input): List<String> {
     val stop = setOf("para", "como", "desde", "entre", "sobre", "del", "los", "las", "una", "con", "the", "and")
     val words = Regex("[\\p{L}\\p{N}]+").findAll(input.search).map { it.value }
         .filter { it.length >= 3 && it.lowercase() !in stop }.toList()
-    return listOf(input.search) + input.scene.query?.es.orEmpty() + input.scene.query?.en.orEmpty() + words
+    return phrasesFor(input) + words
 }
 
 class OwnMedia(

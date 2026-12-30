@@ -68,6 +68,8 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
         val initial=thermal()
         try {
             val script = req.script()
+            val cacheKey = renderKey(req, context)
+            val cached = LastRenderCache.find(context, cacheKey, req.replaceScene != null)
             val format = VideoFormat.of(script.aspect)
             val model = VoiceModel(context)
             val estimated = AppVideo.estimate(script).sum()
@@ -92,6 +94,7 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
                     if (it >= PowerManager.THERMAL_STATUS_SEVERE) hot = true
                 }
             }
+            suspend fun prepareAudio(): CachedAudio {
             val loadStart = clock.begin()
             val voice: MotorVoz = if (req.voiceEngine == "ELEVEN") {
                 ElevenVoice(EngineSettings(context))
@@ -195,11 +198,22 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
                 .build(), audio, format)
             wav.delete()
             end("codificacion_audio", ac)
-
+            return CachedAudio(cuts, voiceLabel, level, peak, timings.toList())
+            }
+            val audio = File(dir, "voice.mp4")
+            val audioData = if (cached != null) {
+                withContext(Dispatchers.IO) { File(cached.dir, "voice.mp4").copyTo(audio) }
+                cached.audio
+            } else prepareAudio()
+            val cuts = audioData.cuts
+            val total = cuts.sumOf { it.length }
+            space(total)
             val used = mutableSetOf<String>()
             val pool = ClipPool(context, EngineSettings(context))
             val credits = linkedMapOf<String, ClipCredit>()
             val video = mutableListOf<EditedMediaItem>()
+            val sceneResults = mutableListOf<SceneResult>()
+            val prepared = mutableListOf<CachedPart>()
             var reusedScenes = 0
             for ((i, cut) in cuts.withIndex()) {
                 currentCoroutineContext().ensureActive()
@@ -209,6 +223,25 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
                 var offsetMs = 0L
                 var reused = false
                 var previous: ResolvedClip? = null
+                val sceneClips = mutableListOf<SceneClip>()
+                val prior = cached?.scenes?.firstOrNull { it.id == input.scene.id }
+                val priorParts = cached?.parts.orEmpty().filter { it.scene == input.scene.id }
+                if (cached != null && prior != null && input.scene.id != req.replaceScene &&
+                    prior.clips.all { RenderReuse.allowed(it.credit, input.excluded) } &&
+                    priorParts.isNotEmpty()) {
+                    for (part in priorParts) {
+                        val intermediate = File(dir, part.name)
+                        withContext(Dispatchers.IO) { File(cached.dir, part.name).copyTo(intermediate) }
+                        val overlay = OverlayEffect(listOf(SceneOverlay(cut, part.offsetMs / 1000.0)))
+                        video += EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(intermediate)))
+                            .setRemoveAudio(true).setFrameRate(30)
+                            .setEffects(Effects(emptyList(), listOf(overlay))).build()
+                        prepared += part
+                    }
+                    prior.clips.forEach { credits[it.credit.key] = it.credit; used += it.credit.key }
+                    sceneResults += prior
+                    continue
+                }
                 while (offsetMs < lengthMs) {
                     currentCoroutineContext().ensureActive()
                     progress("Preparar · Escena ${i + 1} de ${cuts.size}",
@@ -219,7 +252,8 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
                         val before = used.toSet()
                         val selected = pool.resolve(
                             queriesFor(input), remaining, used, format, dir,
-                            input.scene.title.ifBlank { input.scene.id }, previous
+                            input.scene.title.ifBlank { input.scene.id }, previous,
+                            phrasesFor(input), input.excluded
                         )
                         if (selected.credit.key in before) reused = true
                         credits[selected.credit.key] = selected.credit
@@ -235,6 +269,8 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
                         val seconds = requireNotNull(input.start.toDoubleOrNull()) { "Segundo inicial inválido" }
                         require(seconds.isFinite() && seconds >= 0) { "Segundo inicial inválido" }
                         (seconds * 1000).roundToLong()
+                    } else if (input.source == Source.BIBLIOTECA) {
+                        RenderReuse.archiveStart(withContext(Dispatchers.IO) { durationMs(path) }, remaining)
                     } else 0L
                     val media = MediaItem.Builder().setUri(Uri.fromFile(path))
                     val ms = if (image) remaining else {
@@ -245,7 +281,7 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
                             }
                         }
                         require(available >= minOf(100L, remaining)) { "Escena ${i + 1}: clip demasiado corto" }
-                        min(available, remaining)
+                        RenderReuse.segmentMs(available, remaining)
                     }
                     if (image) media.setImageDurationMs(ms)
                     else media.setClippingConfiguration(MediaItem.ClippingConfiguration.Builder()
@@ -274,10 +310,17 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
                     video += EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(intermediate)))
                         .setRemoveAudio(true).setFrameRate(30)
                         .setEffects(Effects(emptyList(), listOf(overlay))).build()
+                    val credit = previous?.credit
+                    if (credit != null) sceneClips += SceneClip(credit,
+                        (cut.start * 1000).roundToLong() + offsetMs, ms)
+                    prepared += CachedPart(input.scene.id, intermediate.name, offsetMs, ms, begin,
+                        credit?.key ?: input.uri.toString(), format.aspect)
                     offsetMs += ms
                     end("preparacion", prep)
                 }
                 previous?.file?.delete()
+                sceneResults += SceneResult(input.scene.id, input.scene.title, (cut.start * 1000).roundToLong(),
+                    lengthMs, input.source == Source.BIBLIOTECA, sceneClips)
                 if (reused) reusedScenes++
             }
 
@@ -292,7 +335,7 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
             val output = File(dir, "result.mp4")
             export(composition, output, format)
             end("composicion_video", enc)
-            dir.listFiles().orEmpty().filter { it != output }.forEach { it.delete() }
+
             progress("Guardar", 0.98f)
             val save = clock.begin()
             val uri = withContext(Dispatchers.IO) { saveMovie(output) }
@@ -302,10 +345,14 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
             }
             val seconds = clock.snapshot().toMutableMap()
             listOf("descarga_clips", "lectura_local").forEach { seconds.putIfAbsent(it, 0.0) }
-            return uri to Measurement(seconds, Build.MODEL, Build.VERSION.RELEASE, ram.totalMem,
-                initial, thermal(), output.length(), voiceLabel, level, peak, timings,
+            val measurement = Measurement(seconds, Build.MODEL, Build.VERSION.RELEASE, ram.totalMem,
+                initial, thermal(), output.length(), audioData.label, audioData.level, audioData.peak, audioData.timings,
                 script.aspect, cuts.size, total, reusedScenes, thermalStages, req.settings.scriptEngine,
-                credits.values.toList())
+                credits.values.toList(), sceneResults, pool.warnings.toList())
+            withContext(Dispatchers.IO) {
+                LastRenderCache.store(context, dir, cacheKey, audioData, prepared, sceneResults)
+            }
+            return uri to measurement
         } finally {
             withContext(NonCancellable + Dispatchers.IO) { dir.deleteRecursively() }
         }

@@ -11,6 +11,7 @@ data class ClipCredit(
     val author: String = "",
     val page: String = "",
     val origin: String = "",
+    val license: String = "",
 ) {
     val key: String get() = source + ":" + id
 }
@@ -21,7 +22,13 @@ data class StockFile(val url: String, val width: Int, val height: Int, val bytes
 }
 
 @Serializable
-data class StockClip(val credit: ClipCredit, val seconds: Double, val files: List<StockFile>)
+data class StockClip(
+    val credit: ClipCredit,
+    val seconds: Double,
+    val files: List<StockFile>,
+    val locator: String = "",
+    val bytes: Long = 0,
+)
 
 object StockClips {
     const val MAX_BYTES = 120L * 1024 * 1024
@@ -37,18 +44,23 @@ object StockClips {
         return uri.scheme.equals("https", true) && !uri.host.isNullOrBlank() && uri.userInfo == null
     }
 
+    fun directUrl(value: String): Boolean = safeUrl(value) &&
+        URI(value).path.orEmpty().lowercase().let { path ->
+            listOf(".mp4", ".m4v", ".webm").any { path.endsWith(it) }
+        }
+
     fun choose(files: List<StockFile>, orientation: String): StockFile? {
         val valid = files.filter {
-            safeUrl(it.url) && it.width > 0 && it.height > 0 && it.bytes in 0..MAX_BYTES
+            directUrl(it.url) && it.width >= 0 && it.height >= 0 && it.bytes in 0..MAX_BYTES
         }
-        fun matches(file: StockFile): Boolean = when (orientation) {
+        fun matches(file: StockFile): Boolean = file.width > 0 && file.height > 0 && when (orientation) {
             "portrait" -> file.height > file.width
             "square" -> file.width == file.height
             else -> file.width > file.height
         }
         val pool = valid.filter(::matches).ifEmpty {
-            valid.filter { it.width > it.height }
-        }
+            valid.filter { it.width > 0 && it.height > 0 && it.width > it.height }
+        }.ifEmpty { valid.filter { it.width == 0 || it.height == 0 } }
         val hd = pool.filter { minOf(it.width, it.height) >= 1080 }
         // A Full HD file is preferred to 4K even when a 4K byte estimate is missing.
         return hd.minWithOrNull(compareBy<StockFile> { it.pixels }.thenBy {
@@ -57,7 +69,7 @@ object StockClips {
     }
 
     fun candidates(clips: List<StockClip>, minimumMs: Long, orientation: String): List<Pair<StockClip, StockFile>> =
-        clips.filter { it.seconds.isFinite() && it.seconds * 1000 >= minimumMs }
+        clips.filter { it.seconds.isFinite() && (it.seconds == 0.0 || it.seconds * 1000 >= minimumMs) }
             .mapNotNull { clip -> choose(clip.files, orientation)?.let { clip to it } }
 
     private fun JsonElement?.obj(): JsonObject = this as? JsonObject ?: JsonObject(emptyMap())
@@ -106,6 +118,7 @@ fun creditText(credits: List<ClipCredit>): String = buildString {
         append(credit.id)
         if (credit.author.isNotBlank()) append(" · " + credit.author)
         if (credit.origin.isNotBlank()) append(" · Origen: " + credit.origin)
+        if (credit.license.isNotBlank()) append(" · Licencia: " + credit.license)
         if (credit.page.isNotBlank()) append(" · " + credit.page)
         appendLine()
     }

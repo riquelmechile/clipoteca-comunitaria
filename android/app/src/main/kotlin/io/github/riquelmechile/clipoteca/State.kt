@@ -19,13 +19,14 @@ data class DraftSettings(
     val scriptEngine: String = "Sin IA"
 )
 data class Input(val scene: Scene, val source: Source=Source.BIBLIOTECA, val uri:Uri?=null,
-                 val start:String="0", val motion:String="auto", val framing:String="cover", val search:String="")
+                 val start:String="0", val motion:String="auto", val framing:String="cover", val search:String="", val excluded: Set<String> = emptySet())
 data class Request(
     val inputs: List<Input>,
     val allowSilence: Boolean = false,
     val benchmark: Boolean = false,
     val settings: DraftSettings = DraftSettings(),
-    val voiceEngine: String = "LOCAL"
+    val voiceEngine: String = "LOCAL",
+    val replaceScene: String? = null,
 ) {
     fun rawScript(): Script = Script(
         settings.title, settings.aspect, AppVideo.position(inputs.map { it.scene }),
@@ -52,12 +53,15 @@ data class Measurement(val seconds:Map<String,Double>,val model:String,val andro
                        val aspect: String = "9:16", val sceneCount: Int = 0, val duration: Double = 0.0,
                        val reusedScenes: Int = 0, val thermalStages: Map<String, Int> = emptyMap(),
                        val scriptEngine: String = "Sin IA",
-                       val credits: List<ClipCredit> = emptyList())
+                       val credits: List<ClipCredit> = emptyList(),
+                       val scenes: List<SceneResult> = emptyList(),
+                       val warnings: List<String> = emptyList())
 data class RenderState(val stage:String="", val running:Boolean=false,val progress:Float=0f,
                        val error:String?=null,val movie:Uri?=null,val measurement: Measurement? = null, val benchmark: VoiceBenchmark? = null)
 object RenderStore {
     val state=MutableStateFlow(RenderState())
     var pending:Request?=null
+    internal var lastRequest: Request? = null
     val settings = MutableStateFlow(DraftSettings())
     var draftError: String? = null
         private set
@@ -83,7 +87,10 @@ object RenderStore {
                 Input(scene, source, uri, data.getValue("start").jsonPrimitive.content,
                     data.getValue("motion").jsonPrimitive.content,
                     data.getValue("framing").jsonPrimitive.content,
-                    data.getValue("search").jsonPrimitive.content)
+                    data.getValue("search").jsonPrimitive.content,
+                    (data["excluded"] as? JsonArray).orEmpty().mapNotNull {
+                        (it as? JsonPrimitive)?.contentOrNull
+                    }.toSet())
             }
         } catch (_: Exception) {
             draftError = "No se pudo recuperar el borrador anterior"
@@ -104,6 +111,7 @@ object RenderStore {
                         put("motion", input.motion)
                         put("framing", input.framing)
                         put("search", input.search)
+                        putJsonArray("excluded") { input.excluded.sorted().forEach { add(JsonPrimitive(it)) } }
                     })
                 }
             }

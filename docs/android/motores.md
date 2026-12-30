@@ -8,7 +8,7 @@ defecto. Para crear un guion se selecciona tema, duración, formato y motor; el 
 - Gemini Nano: experimental en español, sujeto a disponibilidad del dispositivo y descarga inicial. Usa la biblioteca
   de Google ML Kit, sujeta a sus propios términos de uso.
 - ElevenLabs: clave, modelo y voz propios; el proveedor cobra el uso. El plan gratuito no incluye uso comercial.
-- Clips: biblioteca Clipoteca (sin clave), Pexels y Pixabay (claves propias).
+- Clips: biblioteca Clipoteca y fuentes externas con y sin clave (ver tabla).
 
 Las claves se almacenan en preferencias privadas cifradas con AES-256-GCM y una llave no exportable del Android Keystore.
 Cambiar el endpoint compatible con OpenAI elimina la credencial anterior. No se siguen redirecciones HTTP.
@@ -22,26 +22,47 @@ en CI ni se verificó Gemini Nano en un teléfono, ni se validaron cargos, laten
 con ElevenLabs. La aceptación depende de pruebas en dispositivo con las claves del usuario.
 La exportación/importación de configuración sin claves no se incluye.
 
-## Bancos de clips
+## Fuentes de clips
 
-En Motores se configura Solo biblioteca (predeterminado), Biblioteca y después bancos o Solo bancos.
-Cada banco guarda su clave cifrada separadamente. Solo los términos de búsqueda y la clave correspondiente
-viajan al banco elegido; Pixabay exige la clave como parámetro HTTPS, Pexels en la cabecera Authorization.
-No se registra la dirección de la petición. No se sigue redirecciones de API; las descargas de medios
-pueden redirigir exclusivamente a HTTPS, sin enviar credenciales del banco.
+Solo biblioteca es el valor inicial; Biblioteca y después fuentes y Solo fuentes habilitan búsquedas
+externas. Solo se envían las frases de búsqueda de la escena a las fuentes activas y, si corresponde,
+la clave de esa fuente. Las claves se guardan cifradas y nunca se incluyen en los recibos.
+Las búsquedas se guardan 24 horas; los archivos se descargan exclusivamente por HTTPS, con límite
+de 120 MiB. No se envían credenciales de API en las descargas de medios.
 
-- Pexels: límite estándar 200 peticiones/hora y 20.000/mes. En Resultado se muestra el enlace
-  Videos de Pexels y créditos de autor/página. La API de búsqueda de videos no documenta un
-  parámetro safesearch separado; se usa la moderación del catálogo, no se garantiza filtrado perfecto.
-- Pixabay: límite estándar 100 peticiones/minuto. Se solicita safesearch=true y se indica fuente,
-  autor y página. Las búsquedas se guardan 24 horas en disco por banco, término y orientación.
-- Ambos: se prefiere la orientación del video y Full HD; alternativa horizontal recortada.
-  La descarga está limitada a 120 MiB por clip. Se intenta usar material distinto y se reutiliza
-  si se agotan los resultados; los créditos únicos se pueden copiar y van en el recibo JSON.
-- Biblioteca: conserva el id y el proveedor de origen si viene en source.provider.
+| Fuente | Estado Android |
+|---|---|
+| Pexels | Disponible con clave |
+| Pixabay | Disponible con clave |
+| Coverr | Disponible con clave |
+| Wikimedia Commons | Disponible sin clave |
+| NASA | Disponible sin clave |
+| PeerTube | Disponible sin clave (instancias admitidas por el adaptador) |
+| Odysee | Disponible sin clave |
+| Internet Archive | Disponible sin clave |
+| Library of Congress | Disponible sin clave |
+| Europeana | Disponible con clave |
+| NARA | Disponible con clave |
+| Bilibili | Próximamente |
+| RuTube | Próximamente |
+| OK.ru | Próximamente |
+| VK Video | Próximamente |
+| Dzen | Próximamente |
+| YouTube | No entrega archivo |
+| DPLA | No entrega archivo |
+| Smithsonian | No entrega archivo |
+| Instagram | No entrega archivo |
+| Snapchat | No entrega archivo |
+| TikTok | Apagada |
+| Douyin | Apagada |
 
-No se ejecutaron llamadas reales a Pexels o Pixabay en CI ni se verificaron cuotas, resultados,
-licencias particulares, descarga de medios, render largo o notificación de actualización en un Fold7.
-La prueba de Nano con instrucciones de sistema y contexto también depende del dispositivo.
+En Resultado, las escenas de biblioteca/fuentes permiten Cambiar clip. Los descartes por escena
+persisten en el borrador y se pueden restablecer. Los créditos incluyen la licencia cuando se informa,
+sin que esto certifique permisos de uso. La caché del último render guarda audio y tramos preparados;
+si el proceso se reinicia o faltan piezas se renderiza de nuevo. Borrar caché está en Acerca de.
+La caché de render ocupa espacio real y se sustituye tras un render exitoso.
 
-
+No se han comprobado llamadas reales a proveedores, autenticación, cuotas, formatos decodificables,
+rendimiento de composición ni aceptación en Fold7. La búsqueda de categorías geográficas de Wikimedia
+y paginación adicional de fuentes no se incluyen. Internet Archive conserva la búsqueda en dos etapas
+y selección de derivados, sin portar toda la puntuación de relevancia ni validación del eco de consulta.

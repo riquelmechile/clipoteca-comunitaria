@@ -26,12 +26,30 @@ internal fun StockPanel(settings: EngineSettings, enabled: Boolean) {
         settings.setClipMode(mode)
     }
     Text("Biblioteca de Clipoteca · sin clave")
-    StockCard(settings, "PEXELS", "Pexels", enabled)
-    StockCard(settings, "PIXABAY", "Pixabay", enabled)
+    for (spec in SourceSpec.entries) {
+        if (spec.requiresKey) StockCard(settings, spec, enabled)
+        else {
+            var active by remember(spec) { mutableStateOf(settings.sourceEnabled(spec)) }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(spec.label)
+                    Text(spec.description, style = MaterialTheme.typography.bodySmall)
+                }
+                Switch(active, { active = it; settings.set(spec.name, "enabled", it.toString()) },
+                    enabled = enabled)
+            }
+        }
+    }
+    for (name in listOf("Bilibili", "RuTube", "OK.ru", "VK Video", "Dzen")) {
+        Text("$name · Próximamente")
+    }
 }
 
 @Composable
-private fun StockCard(settings: EngineSettings, id: String, label: String, enabled: Boolean) {
+private fun StockCard(settings: EngineSettings, spec: SourceSpec, enabled: Boolean) {
+    val id = spec.name
+    val label = spec.label
+    var active by remember(spec) { mutableStateOf(settings.sourceEnabled(spec)) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var input by remember { mutableStateOf("") }
@@ -46,7 +64,12 @@ private fun StockCard(settings: EngineSettings, id: String, label: String, enabl
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(label, style = MaterialTheme.typography.titleMedium)
-            Text("Muestra la fuente y acredita al autor con el enlace del clip. Uso sujeto a límites del banco.")
+            Text(spec.description)
+            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                Text("Activar fuente", Modifier.weight(1f))
+                Switch(active && suffix.isNotEmpty(), { active = it; settings.set(id, "enabled", it.toString()) },
+                    enabled = enabled && !busy && suffix.isNotEmpty())
+            }
             OutlinedTextField(
                 input, { input = it }, label = { Text(if (suffix.isEmpty()) "Clave" else "Guardada ••••$suffix") },
                 visualTransformation = PasswordVisualTransformation(), singleLine = true,
@@ -66,6 +89,8 @@ private fun StockCard(settings: EngineSettings, id: String, label: String, enabl
                         settings.deleteKey(id)
                         input = ""
                         suffix = ""
+                        active = false
+                        settings.set(id, "enabled", "false")
                         status = "Clave borrada"
                     } catch (_: Exception) {
                         status = "No se pudo borrar la clave"
@@ -78,7 +103,7 @@ private fun StockCard(settings: EngineSettings, id: String, label: String, enabl
                     try {
                         save()
                         val key = settings.key(id)
-                        val source = if (id == "PEXELS") PexelsSource(context, key) else PixabaySource(context, key)
+                        val source = spec.create(context, key)
                         status = if (source.test()) "El banco respondió correctamente"
                         else "El banco respondió sin resultados"
                     } catch (e: CancellationException) {

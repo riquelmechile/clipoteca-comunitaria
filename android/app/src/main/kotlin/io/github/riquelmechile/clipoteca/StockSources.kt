@@ -16,22 +16,37 @@ import javax.net.ssl.HttpsURLConnection
 
 internal enum class ClipMode(val label: String) {
     LIBRARY("Solo biblioteca"),
-    FALLBACK("Biblioteca y después bancos"),
-    BANKS("Solo bancos")
+    FALLBACK("Biblioteca y después fuentes"),
+    BANKS("Solo fuentes")
 }
 
 internal class StockError(message: String) : IllegalArgumentException(message)
 
-private fun encoded(value: String): String = URLEncoder.encode(value, "UTF-8")
+internal val STOCK_USER_AGENT = "Clipoteca Android/${BuildConfig.VERSION_NAME} " +
+    "(https://github.com/riquelmechile/clipoteca-comunitaria)"
 
-private suspend fun bankRequest(address: String, headers: Map<String, String>): String =
+internal fun encoded(value: String): String = URLEncoder.encode(value, "UTF-8")
+
+internal suspend fun bankRequest(
+    address: String,
+    headers: Map<String, String>,
+    body: String? = null,
+    timeout: Int = 20000,
+): String =
     withContext(Dispatchers.IO) {
         val connection = URL(address).openConnection() as HttpsURLConnection
         try {
             connection.instanceFollowRedirects = false
             connection.connectTimeout = 10000
-            connection.readTimeout = 20000
+            connection.readTimeout = timeout
+            connection.setRequestProperty("User-Agent", STOCK_USER_AGENT)
+            if (body != null) {
+                connection.requestMethod = "POST"
+                connection.doOutput = true
+                connection.setRequestProperty("Content-Type", "application/json")
+            }
             headers.forEach { (name, value) -> connection.setRequestProperty(name, value) }
+            if (body != null) connection.outputStream.use { it.write(body.toByteArray()) }
             val status = connection.responseCode
             when (status) {
                 401, 403 -> throw StockError("Clave inválida o sin permisos")
@@ -66,13 +81,16 @@ internal abstract class StockSource(
     private val lifetime = 24 * 60 * 60 * 1000L
 
     protected abstract suspend fun fetch(query: String, orientation: String): List<StockClip>
+    open val requiresKey: Boolean = true
+    open fun cacheOrientation(orientation: String): String = orientation
+    open suspend fun hydrate(clip: StockClip): StockClip = clip
 
     suspend fun search(query: String, orientation: String): List<StockClip> = withContext(Dispatchers.IO) {
-        require(key.isNotBlank()) { "Configura la clave en Motores" }
+        require(!requiresKey || key.isNotBlank()) { "Configura la clave en Motores" }
         val normalized = query.trim().take(100)
         if (normalized.isBlank()) return@withContext emptyList()
         cache.mkdirs()
-        val file = File(cache, hash(name + "\n" + normalized + "\n" + orientation) + ".json")
+        val file = File(cache, hash(name + "\n" + normalized + "\n" + cacheOrientation(orientation)) + ".json")
         val now = System.currentTimeMillis()
         fun fresh() = file.isFile && now - file.lastModified() in 0 until lifetime
         if (fresh() && file.length() <= 4L * 1024 * 1024) {
@@ -84,7 +102,7 @@ internal abstract class StockSource(
         val result = fetch(normalized, orientation).filter { clip ->
             // Only normalized records are stored. No request URLs, headers, or provider envelopes.
             val serialized = Json.encodeToString(StockClip.serializer(), clip)
-            !serialized.contains(key) && !serialized.contains(encoded(key))
+            key.isBlank() || (!serialized.contains(key) && !serialized.contains(encoded(key)))
         }
         val part = File.createTempFile("search-", ".part", cache)
         try {
@@ -97,14 +115,18 @@ internal abstract class StockSource(
     }
 
     suspend fun test(): Boolean {
-        require(key.isNotBlank()) { "Configura la clave en Motores" }
+        require(!requiresKey || key.isNotBlank()) { "Configura la clave en Motores" }
         // Explicitly test the current key, not a response cached under an older credential.
         return fetch("naturaleza", "landscape").isNotEmpty()
     }
 
-    override suspend fun resolve(query: String): String =
-        StockClips.candidates(search(query, "landscape"), 100, "landscape").firstOrNull()?.second?.url
-            ?: throw StockError("No se encontraron clips")
+    override suspend fun resolve(query: String): String {
+        for (candidate in search(query, "landscape")) {
+            val clip = hydrate(candidate)
+            StockClips.choose(clip.files, "landscape")?.let { return it.url }
+        }
+        throw StockError("No se encontraron clips")
+    }
 }
 
 internal class PexelsSource(context: Context, key: String) : StockSource(context, key, "Pexels") {
@@ -116,6 +138,7 @@ internal class PexelsSource(context: Context, key: String) : StockSource(context
 }
 
 internal class PixabaySource(context: Context, key: String) : StockSource(context, key, "Pixabay") {
+    override fun cacheOrientation(orientation: String) = ""
     override suspend fun fetch(query: String, orientation: String): List<StockClip> {
         val url = "https://pixabay.com/api/videos/?key=" + encoded(key) + "&q=" + encoded(query) +
             "&lang=es&video_type=film&safesearch=true&per_page=40&order=popular"
@@ -128,11 +151,18 @@ internal data class ResolvedClip(val file: File, val credit: ClipCredit)
 internal class ClipPool(private val context: Context, settings: EngineSettings) {
     private val mode = settings.clipMode()
     private val library = Library(context)
+    val warnings = linkedSetOf<String>()
     private val banks = if (mode == ClipMode.LIBRARY) emptyList() else buildList {
-        val pexels = settings.key("PEXELS")
-        val pixabay = settings.key("PIXABAY")
-        if (pexels.isNotBlank()) add(PexelsSource(context, pexels))
-        if (pixabay.isNotBlank()) add(PixabaySource(context, pixabay))
+        for (spec in SourceSpec.entries) {
+            if (!settings.sourceEnabled(spec)) continue
+            val key = try {
+                if (spec.requiresKey) settings.key(spec.name) else ""
+            } catch (_: Exception) {
+                warnings += "${spec.label}: no se pudo recuperar la clave"
+                continue
+            }
+            if (!spec.requiresKey || key.isNotBlank()) add(spec.create(context, key))
+        }
     }
     private val memory = mutableMapOf<Triple<String, String, String>, List<StockClip>>()
 
@@ -144,6 +174,8 @@ internal class ClipPool(private val context: Context, settings: EngineSettings) 
         dir: File,
         scene: String,
         previous: ResolvedClip?,
+        phrases: List<String> = queries,
+        excluded: Set<String> = emptySet(),
     ): ResolvedClip = withContext(Dispatchers.IO) {
         val minimum = minOf(100L, remaining)
         val sizes = listOf(remaining, minimum).distinct()
@@ -157,7 +189,7 @@ internal class ClipPool(private val context: Context, settings: EngineSettings) 
                 try {
                     val path = library.resolve(
                         terms, size, used, scene, dir, allowRepeated = allowRepeat,
-                        selectedCredit = { credit = it },
+                        selectedCredit = { credit = it }, excluded = excluded,
                     )
                     return ResolvedClip(File(path), requireNotNull(credit))
                 } catch (e: CancellationException) {
@@ -171,21 +203,34 @@ internal class ClipPool(private val context: Context, settings: EngineSettings) 
         suspend fun fromBanks(allowRepeat: Boolean): ResolvedClip? {
             val orientations = listOf(orientation, "landscape").distinct()
             val attempted = mutableSetOf<String>()
-            for (size in sizes) for (direction in orientations) for (bank in banks) for (term in terms) {
+            for (size in sizes) for (bank in banks) for (direction in orientations) for (term in phrases.distinct()) {
                 val candidates = try {
-                    val cacheKey = Triple(bank.name, term, direction)
+                    val cacheKey = Triple(bank.name, term, bank.cacheOrientation(direction))
                     memory[cacheKey] ?: bank.search(term, direction).also { memory[cacheKey] = it }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: StockError) {
                     warning = bank.name + ": " + e.message.orEmpty()
+                    warnings += requireNotNull(warning)
                     continue
                 } catch (_: Exception) {
                     warning = bank.name + ": respuesta inválida o sin red"
+                    warnings += requireNotNull(warning)
                     continue
                 }
-                for ((clip, file) in StockClips.candidates(candidates, size, direction)) {
-                    if (!allowRepeat && clip.credit.key in used) continue
+                for (candidate in candidates) {
+                    if (!RenderReuse.allowed(candidate.credit, excluded)) continue
+                    if (!allowRepeat && candidate.credit.key in used) continue
+                    if (candidate.seconds > 0 && candidate.seconds * 1000 < size) continue
+                    val clip = try {
+                        bank.hydrate(candidate)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        warnings += bank.name + ": no se pudo resolver el archivo"
+                        continue
+                    }
+                    val file = StockClips.choose(clip.files, direction) ?: continue
                     if (!attempted.add(file.url)) continue
                     val local = File.createTempFile("stock-", ".mp4", dir)
                     var success = false
@@ -202,6 +247,7 @@ internal class ClipPool(private val context: Context, settings: EngineSettings) 
                         throw e
                     } catch (_: Exception) {
                         warning = bank.name + ": no se pudo descargar un clip válido"
+                        warnings += requireNotNull(warning)
                     } finally {
                         if (!success) local.delete()
                     }
@@ -211,11 +257,15 @@ internal class ClipPool(private val context: Context, settings: EngineSettings) 
         }
         fromLibrary(false)?.let { return@withContext it }
         fromBanks(false)?.let { return@withContext it }
-        if (previous != null && previous.file.isFile && durationMs(previous.file) >= minimum) {
+        if (previous != null && RenderReuse.allowed(previous.credit, excluded) &&
+            previous.file.isFile && durationMs(previous.file) >= minimum) {
             return@withContext previous
         }
         fromLibrary(true)?.let { return@withContext it }
         fromBanks(true)?.let { return@withContext it }
+        if (excluded.isNotEmpty()) throw StockError(
+            "No quedan más clips para esta escena: cambia el término o activa otra fuente"
+        )
         val detail = warning?.let { " ($it)" }.orEmpty()
         throw StockError(
             "Escena $scene: sin clips$detail. Cambia el término, activa un banco o usa un medio propio."

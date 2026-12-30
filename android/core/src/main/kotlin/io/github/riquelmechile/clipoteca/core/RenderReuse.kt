@@ -1,0 +1,38 @@
+package io.github.riquelmechile.clipoteca.core
+
+import java.security.MessageDigest
+import kotlinx.serialization.Serializable
+
+@Serializable
+data class SceneClip(val credit: ClipCredit, val startMs: Long, val durationMs: Long)
+
+@Serializable
+data class SceneResult(
+    val id: String,
+    val title: String,
+    val startMs: Long,
+    val durationMs: Long,
+    val replaceable: Boolean,
+    val clips: List<SceneClip>,
+)
+
+object RenderReuse {
+    fun fingerprint(vararg values: String): String {
+        val bytes = values.joinToString("") { "${it.length}:$it" }.toByteArray(Charsets.UTF_8)
+        return MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+    }
+
+    fun discard(existing: Set<String>, clips: List<SceneClip>): Set<String> =
+        existing + clips.map { it.credit.key }
+
+    fun allowed(credit: ClipCredit, excluded: Set<String>): Boolean = credit.key !in excluded
+
+    fun segmentMs(available: Long, remaining: Long): Long {
+        val length = minOf(available, remaining)
+        val tail = remaining - length
+        return if (tail in 1..99 && length >= 200 - tail) remaining - 100 else length
+    }
+
+    fun archiveStart(durationMs: Long, remaining: Long): Long =
+        if (durationMs > 60_000 && durationMs > remaining * 3) durationMs / 5 else 0
+}
