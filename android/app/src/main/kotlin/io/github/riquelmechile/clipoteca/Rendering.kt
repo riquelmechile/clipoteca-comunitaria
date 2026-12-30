@@ -225,6 +225,11 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
             val total = cuts.sumOf { it.length }
             space(total)
             val used = mutableSetOf<String>()
+            if (req.replaceScene != null && cached != null) {
+                cached.scenes.filter { it.id != req.replaceScene }.forEach { prior ->
+                    used.addAll(prior.clips.map { it.credit.key })
+                }
+            }
             val pool = ClipPool(context, EngineSettings(context), convertHls = { ts, mp4, fmt ->
                 val edited = EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(ts)))
                     .setRemoveAudio(true).build()
@@ -240,7 +245,10 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
                 currentCoroutineContext().ensureActive()
                 if (i > 0) coolBetweenScenes(0.43f + 0.33f * i / cuts.size)
                 val input = req.inputs[i]
-                pool.beginScene()
+                pool.beginScene(input.scene.id == req.replaceScene)
+                val terms = searchTermsFor(input)
+                var approximate = false
+                val foundBy = linkedSetOf<String>()
                 val image = input.source == Source.FOTO
                 val lengthMs = (cut.length * 1000).roundToLong()
                 var offsetMs = 0L
@@ -275,10 +283,12 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
                     val path = if (input.source == Source.BIBLIOTECA) {
                         val before = used.toSet()
                         val selected = pool.resolve(
-                            queriesFor(input), remaining, used, format, dir,
+                            terms, remaining, used, format, dir,
                             input.scene.title.ifBlank { input.scene.id }, previous,
-                            phrasesFor(input), input.excluded
+                            input.excluded
                         )
+                        approximate = approximate || selected.approximate
+                        if (selected.foundBy.isNotBlank()) foundBy += selected.foundBy
                         if (selected.credit.key in before) reused = true
                         credits[selected.credit.key] = selected.credit
                         if (previous?.file != selected.file) previous?.file?.delete()
@@ -365,7 +375,8 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
                 }
                 previous?.file?.delete()
                 sceneResults += SceneResult(input.scene.id, input.scene.title, (cut.start * 1000).roundToLong(),
-                    lengthMs, input.source == Source.BIBLIOTECA, sceneClips)
+                    lengthMs, input.source == Source.BIBLIOTECA, sceneClips, approximate, foundBy.joinToString("; "),
+                    terms, pool.attemptedSteps.toList(), pool.candidatesSeen, pool.rejectedByText)
                 if (reused) reusedScenes++
             }
 

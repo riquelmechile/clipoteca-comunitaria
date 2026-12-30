@@ -19,7 +19,8 @@ data class DraftSettings(
     val scriptEngine: String = "Sin IA"
 )
 data class Input(val scene: Scene, val source: Source=Source.BIBLIOTECA, val uri:Uri?=null,
-                 val start:String="0", val motion:String="auto", val framing:String="cover", val search:String="", val excluded: Set<String> = emptySet())
+                 val start:String="0", val motion:String="auto", val framing:String="cover", val search:String="", val excluded: Set<String> = emptySet(),
+                 val searchTerms: Map<String, List<String>> = emptyMap())
 data class Request(
     val inputs: List<Input>,
     val allowSilence: Boolean = false,
@@ -91,7 +92,9 @@ object RenderStore {
                     data.getValue("search").jsonPrimitive.content,
                     (data["excluded"] as? JsonArray).orEmpty().mapNotNull {
                         (it as? JsonPrimitive)?.contentOrNull
-                    }.toSet())
+                    }.toSet(), (data["search_terms"] as? JsonObject)?.mapValues { (_, value) ->
+                        (value as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+                    }.orEmpty())
             }
         } catch (_: Exception) {
             draftError = "No se pudo recuperar el borrador anterior"
@@ -112,6 +115,11 @@ object RenderStore {
                         put("motion", input.motion)
                         put("framing", input.framing)
                         put("search", input.search)
+                        putJsonObject("search_terms") {
+                            input.searchTerms.forEach { (lang, terms) ->
+                                putJsonArray(lang) { terms.forEach { add(JsonPrimitive(it)) } }
+                            }
+                        }
                         putJsonArray("excluded") { input.excluded.sorted().forEach { add(JsonPrimitive(it)) } }
                     })
                 }
@@ -126,11 +134,12 @@ object RenderStore {
         search = "paisaje"
     )
 
-    fun importScript(script: Script) {
+    fun importScript(script: Script, searchTerms: Map<String, Map<String, List<String>>> = emptyMap()) {
         settings.value = DraftSettings(script.title, script.aspect, script.music, script.voice)
         inputs.value = script.scenes.map { scene ->
             Input(scene, search = scene.query?.es?.firstOrNull() ?: scene.media?.ref ?: scene.title,
-                motion = scene.media?.motion ?: "auto", framing = scene.media?.framing ?: "cover")
+                motion = scene.media?.motion ?: "auto", framing = scene.media?.framing ?: "cover",
+                searchTerms = searchTerms[scene.id].orEmpty())
         }
     }
     val inputs=MutableStateFlow(listOf(

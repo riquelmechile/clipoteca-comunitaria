@@ -385,7 +385,7 @@ internal fun GenerateDialog(
     aspect: String,
     replacing: Boolean,
     dismiss: () -> Unit,
-    accept: (Script, ScriptEngine) -> Unit,
+    accept: (Script, ScriptEngine, Map<String, Map<String, List<String>>>) -> Unit,
 ) {
     var topic by rememberSaveable { mutableStateOf("") }
     var duration by rememberSaveable { mutableStateOf("30 s") }
@@ -530,7 +530,7 @@ internal fun GenerateDialog(
                         message = "Escenas $from a $to de $total"
                     }
                     if (short) refreshDiagnostic()
-                    accept(script, engine)
+                    accept(script, engine, diagnostic.searchTerms.toMap())
                     val warning = diagnostic.warning
                     if (warning != null) {
                         partial = true

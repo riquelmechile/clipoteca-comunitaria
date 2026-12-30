@@ -54,7 +54,7 @@ object ExperimentalClips {
     fun clip(source: String, id: String, page: String, row: JsonObject): StockClip {
         val seconds = first(row, "duration", "durationSeconds").toDoubleOrNull()
             ?.takeIf { it.isFinite() && it > 0 } ?: 0.0
-        return StockClip(ClipCredit(source, id, page = page), seconds, emptyList())
+        return StockClip(ClipCredit(source, id, page = page), seconds, emptyList(), text = clipText(row))
     }
     fun search(source: String, payload: JsonElement): List<StockClip> = walk(payload).mapNotNull { row ->
         val id: String

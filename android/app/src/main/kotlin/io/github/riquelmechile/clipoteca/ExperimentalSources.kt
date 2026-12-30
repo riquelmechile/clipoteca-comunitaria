@@ -123,7 +123,7 @@ internal class ExperimentalSource(context: Context, private val spec: SourceSpec
         throw StockError("Firma WBI rechazada")
     }
 
-    override suspend fun fetch(query: String, orientation: String): List<StockClip> {
+    override suspend fun fetch(query: String, orientation: String, language: String): List<StockClip> {
         val data = when (spec) {
             SourceSpec.RUTUBE -> get("https://rutube.ru/api/search/video/", mapOf(
                 "query" to query, "page" to "1", "limit" to "30", "client" to "wdp",

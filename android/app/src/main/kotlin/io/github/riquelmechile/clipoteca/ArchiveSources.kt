@@ -76,7 +76,7 @@ private class ArchiveSource(context: Context, key: String, private val spec: Sou
         return response["result"] as? JsonObject ?: throw StockError("Respuesta RPC sin resultado")
     }
 
-    override suspend fun fetch(query: String, orientation: String): List<StockClip> = when (spec) {
+    override suspend fun fetch(query: String, orientation: String, language: String): List<StockClip> = when (spec) {
         SourceSpec.COMMONS -> ArchiveClips.commons(json("https://commons.wikimedia.org/w/api.php", listOf(
             "action" to "query", "format" to "json", "maxlag" to "5", "generator" to "search",
             "gsrsearch" to "filetype:video $query", "gsrnamespace" to "6", "gsrlimit" to "50",

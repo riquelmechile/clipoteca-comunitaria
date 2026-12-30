@@ -38,10 +38,11 @@ object ArchiveClips {
     private fun clip(
         source: String, id: String, page: String, files: List<StockFile> = emptyList(),
         seconds: Double = 0.0, author: String = "", license: String = "", locator: String = "", bytes: Long = 0,
+        text: String = "",
     ): StockClip? = if (id.isBlank() || (files.isEmpty() && locator.isBlank()) ||
         bytes !in 0..StockClips.MAX_BYTES) null else StockClip(
         ClipCredit(source, id, author, page.takeIf(StockClips::safeUrl).orEmpty(), license = license),
-        seconds, files, locator, bytes
+        seconds, files, locator, bytes, text
     )
 
     fun commons(root: JsonElement): List<StockClip> = root.obj()["query"].obj()["pages"].obj().values.mapNotNull {
@@ -56,6 +57,7 @@ object ArchiveClips {
             "Wikimedia Commons", page.s("pageid").ifBlank { page.s("title") }, page.s("fullurl"),
             listOf(media), author = meta["Artist"].obj().s("value").replace(Regex("<[^>]*>"), ""),
             license = meta["LicenseShortName"].obj().s("value"),
+            text = clipText(page["title"], meta["ImageDescription"], meta["Categories"]),
         )
     }
 
@@ -64,14 +66,15 @@ object ArchiveClips {
             val row = it.obj()
             val media = file(row["urls"].obj().s("mp4_download")) ?: return@mapNotNull null
             if (!URI(media.url).path.lowercase().endsWith(".mp4")) return@mapNotNull null
-            clip("Coverr", row.s("id"), row.s("url").ifBlank { row.s("coverr_url") }, listOf(media), row.d("duration"))
+            clip("Coverr", row.s("id"), row.s("url").ifBlank { row.s("coverr_url") }, listOf(media),
+                row.d("duration"), text = clipText(row))
         }
 
     fun nasa(root: JsonElement): List<StockClip> = root.obj()["collection"].obj()["items"].arr().mapNotNull {
         val row = it.obj()["data"].arr().firstOrNull().obj()
         val id = row.s("nasa_id")
         if (row.s("media_type") != "video") return@mapNotNull null
-        clip("NASA", id, "https://images.nasa.gov/details/" + encode(id), locator = id)
+        clip("NASA", id, "https://images.nasa.gov/details/" + encode(id), locator = id, text = clipText(row))
     }
 
     fun nasaFile(root: JsonElement): StockFile? {
@@ -102,7 +105,7 @@ object ArchiveClips {
         val media = sequenceOf("video", "video_stream").flatMap { field -> values(resource[field]) }
             .mapNotNull { url -> file(url) }.firstOrNull() ?: return@mapNotNull null
         val page = row.s("id").ifBlank { row.s("url") }
-        clip("Library of Congress", page.trimEnd('/').substringAfterLast('/'), page, listOf(media))
+        clip("Library of Congress", page.trimEnd('/').substringAfterLast('/'), page, listOf(media), text = clipText(row))
     }
 
     fun europeana(root: JsonElement): List<StockClip> = root.obj()["items"].arr().mapNotNull {
@@ -111,7 +114,7 @@ object ArchiveClips {
         val media = file(first(row["edmIsShownBy"])) ?: return@mapNotNull null
         val id = row.s("id")
         clip("Europeana", id, first(row["edmIsShownAt"]).ifBlank { "https://www.europeana.eu/item$id" },
-            listOf(media))
+            listOf(media), text = clipText(row))
     }
 
     private fun nested(value: JsonElement?): Sequence<StockFile> = when (value) {
@@ -136,7 +139,8 @@ object ArchiveClips {
             if (restricted(row)) return@mapNotNull null
             val id = row.s("naId").ifBlank { row.s("id") }.ifBlank { hit.s("_id") }
             val media = nested(row).firstOrNull() ?: return@mapNotNull null
-            clip("NARA", id, row.s("url").ifBlank { "https://catalog.archives.gov/id/$id" }, listOf(media))
+            clip("NARA", id, row.s("url").ifBlank { "https://catalog.archives.gov/id/$id" },
+                listOf(media), text = clipText(row))
         }
     }
 
@@ -150,7 +154,8 @@ object ArchiveClips {
         val instance = host(url)
         if (!uuid.matches(id) || !StockClips.safeUrl(url) || instance !in instances ||
             URI(url).port != -1) return@mapNotNull null
-        clip("PeerTube", id, "https://$instance/videos/watch/$id", seconds = row.d("duration"), locator = instance)
+        clip("PeerTube", id, "https://$instance/videos/watch/$id", seconds = row.d("duration"), locator = instance,
+            text = clipText(row))
     }
 
     fun peerFile(root: JsonElement): StockFile? {
@@ -188,7 +193,7 @@ object ArchiveClips {
         val name = row.s("name").ifBlank { id }
         clip("Odysee", id, "https://odysee.com/" + encode(name) + ":" + id.take(12),
             seconds = value["video"].obj().d("duration"), license = value.s("license"),
-            locator = uri, bytes = value["source"].obj().n("size"))
+            locator = uri, bytes = value["source"].obj().n("size"), text = clipText(value))
     }
 
     fun odyseeFile(root: JsonElement, bytes: Long): StockFile? {
@@ -203,7 +208,7 @@ object ArchiveClips {
         val row = it.obj()
         val id = row.s("identifier")
         if (row.s("mediatype") != "movies") return@mapNotNull null
-        clip("Internet Archive", id, "https://archive.org/details/" + encode(id), locator = id)
+        clip("Internet Archive", id, "https://archive.org/details/" + encode(id), locator = id, text = clipText(row))
     }
 
     fun archiveFile(root: JsonElement, id: String): StockFile? {

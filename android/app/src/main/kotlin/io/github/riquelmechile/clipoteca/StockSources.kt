@@ -80,17 +80,17 @@ internal abstract class StockSource(
     private val cache = File(context.cacheDir, "stock-search-v1")
     private val lifetime = 24 * 60 * 60 * 1000L
 
-    protected abstract suspend fun fetch(query: String, orientation: String): List<StockClip>
+    protected abstract suspend fun fetch(query: String, orientation: String, language: String): List<StockClip>
     open val requiresKey: Boolean = true
     open fun cacheOrientation(orientation: String): String = orientation
     open suspend fun hydrate(clip: StockClip): StockClip = clip
 
-    suspend fun search(query: String, orientation: String): List<StockClip> = withContext(Dispatchers.IO) {
+    suspend fun search(query: String, orientation: String, language: String = SearchTerms.detectLanguage(query)): List<StockClip> = withContext(Dispatchers.IO) {
         require(!requiresKey || key.isNotBlank()) { "Configura la clave en Motores" }
         val normalized = query.trim().take(100)
         if (normalized.isBlank()) return@withContext emptyList()
         cache.mkdirs()
-        val file = File(cache, hash(name + "\n" + normalized + "\n" + cacheOrientation(orientation)) + ".json")
+        val file = File(cache, hash(name + "\n" + language + "\n" + normalized + "\n" + cacheOrientation(orientation)) + ".json")
         val now = System.currentTimeMillis()
         fun fresh() = file.isFile && now - file.lastModified() in 0 until lifetime
         if (fresh() && file.length() <= 4L * 1024 * 1024) {
@@ -99,7 +99,7 @@ internal abstract class StockSource(
             }
         }
         cache.listFiles().orEmpty().filter { now - it.lastModified() >= lifetime }.forEach { it.delete() }
-        val result = fetch(normalized, orientation).filter { clip ->
+        val result = fetch(normalized, orientation, language).filter { clip ->
             // Only normalized records are stored. No request URLs, headers, or provider envelopes.
             val serialized = Json.encodeToString(StockClip.serializer(), clip)
             key.isBlank() || (!serialized.contains(key) && !serialized.contains(encoded(key)))
@@ -117,7 +117,7 @@ internal abstract class StockSource(
     suspend fun test(): Boolean {
         require(!requiresKey || key.isNotBlank()) { "Configura la clave en Motores" }
         // Explicitly test the current key, not a response cached under an older credential.
-        return fetch("naturaleza", "landscape").isNotEmpty()
+        return fetch("naturaleza", "landscape", "es").isNotEmpty()
     }
 
     override suspend fun resolve(query: String): String {
@@ -130,23 +130,24 @@ internal abstract class StockSource(
 }
 
 internal class PexelsSource(context: Context, key: String) : StockSource(context, key, "Pexels") {
-    override suspend fun fetch(query: String, orientation: String): List<StockClip> {
+    override suspend fun fetch(query: String, orientation: String, language: String): List<StockClip> {
         val url = "https://api.pexels.com/v1/videos/search?query=" + encoded(query) +
-            "&orientation=" + orientation + "&size=medium&locale=es-ES&per_page=40"
+            "&orientation=" + orientation + "&size=medium&per_page=40"
         return StockClips.pexels(Json.parseToJsonElement(bankRequest(url, mapOf("Authorization" to key))))
     }
 }
 
 internal class PixabaySource(context: Context, key: String) : StockSource(context, key, "Pixabay") {
     override fun cacheOrientation(orientation: String) = ""
-    override suspend fun fetch(query: String, orientation: String): List<StockClip> {
+    override suspend fun fetch(query: String, orientation: String, language: String): List<StockClip> {
         val url = "https://pixabay.com/api/videos/?key=" + encoded(key) + "&q=" + encoded(query) +
-            "&lang=es&video_type=film&safesearch=true&per_page=40&order=popular"
+            "&lang=" + encoded(language) + "&video_type=film&safesearch=true&per_page=40&order=popular"
         return StockClips.pixabay(Json.parseToJsonElement(bankRequest(url, emptyMap())))
     }
 }
 
-internal data class ResolvedClip(val file: File, val credit: ClipCredit)
+internal data class ResolvedClip(val file: File, val credit: ClipCredit,
+    val approximate: Boolean = false, val foundBy: String = "")
 
 internal class ClipPool(private val context: Context, settings: EngineSettings,
     private val convertHls: suspend (File, File, VideoFormat) -> Unit,
@@ -171,147 +172,185 @@ internal class ClipPool(private val context: Context, settings: EngineSettings,
     init {
         if (metered && mode != ClipMode.LIBRARY) warnings += "Fuentes externas: red de uso medido"
     }
-    private val memory = mutableMapOf<Triple<String, String, String>, List<StockClip>>()
+    private val memory = mutableMapOf<List<String>, List<StockClip>>()
 
     private val hydrated = mutableMapOf<String, StockClip>()
     private val candidatesByBank = mutableMapOf<String, MutableSet<String>>()
     private var deadline = 0L
 
-    fun beginScene() {
+    val attemptedSteps = mutableListOf<String>()
+    var candidatesSeen = 0
+        private set
+    var rejectedByText = 0
+        private set
+    private var replacing = false
+
+    fun beginScene(replace: Boolean = false) {
         candidatesByBank.clear()
-        deadline = android.os.SystemClock.elapsedRealtime() + 60_000
+        attemptedSteps.clear()
+        candidatesSeen = 0
+        rejectedByText = 0
+        replacing = replace
+        deadline = android.os.SystemClock.elapsedRealtime() + if (replace) 90_000 else 60_000
     }
 
     suspend fun resolve(
-        queries: List<String>,
+        terms: Map<String, List<String>>,
         remaining: Long,
         used: MutableSet<String>,
         format: VideoFormat,
         dir: File,
         scene: String,
         previous: ResolvedClip?,
-        phrases: List<String> = queries,
         excluded: Set<String> = emptySet(),
     ): ResolvedClip = withContext(Dispatchers.IO) {
         val minimum = minOf(100L, remaining)
-        val sizes = listOf(remaining, minimum).distinct()
         val orientation = StockClips.orientation(format)
-        var warning: String? = null
-        val terms = queries.map { it.trim().take(100) }.filter { it.isNotBlank() }.distinct()
-        suspend fun fromLibrary(allowRepeat: Boolean): ResolvedClip? {
-            if (mode == ClipMode.BANKS) return null
-            for (size in sizes) {
-                var credit: ClipCredit? = null
-                try {
-                    val path = library.resolve(
-                        terms, size, used, scene, dir, allowRepeated = allowRepeat,
-                        selectedCredit = { credit = it }, excluded = excluded,
-                    )
-                    return ResolvedClip(File(path), requireNotNull(credit))
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    // Try the next source; the final error names the scene.
-                }
+        val searchDeadline = deadline - 15_000
+        fun now() = android.os.SystemClock.elapsedRealtime()
+        data class Option(val credit: ClipCredit, val text: String, val foundBy: String,
+            val seconds: Double, val load: suspend (Long) -> File?)
+        val approximate = linkedMapOf<String, Option>()
+        val repeated = linkedMapOf<String, Option>()
+        val attempted = mutableSetOf<Pair<String, Long>>()
+
+        suspend fun choose(option: Option, isApproximate: Boolean): ResolvedClip? {
+            for (size in listOf(remaining, minimum).distinct()) {
+                if (now() >= deadline || (option.seconds > 0 && option.seconds * 1000 < size)) continue
+                if (!attempted.add(option.credit.key to size)) continue
+                val local = option.load(size) ?: continue
+                used.add(option.credit.key)
+                return ResolvedClip(local, option.credit, isApproximate, option.foundBy)
             }
             return null
         }
-        suspend fun fromBanks(allowRepeat: Boolean): ResolvedClip? {
-            val orientations = listOf(orientation, "landscape").distinct()
-            val attempted = mutableSetOf<String>()
-            for (size in sizes) for (bank in banks) for (direction in orientations) for (term in phrases.distinct()) {
-                if (android.os.SystemClock.elapsedRealtime() >= deadline) {
-                    warnings += "Presupuesto de búsqueda agotado para $scene"
-                    return null
+
+        suspend fun consider(option: Option): ResolvedClip? {
+            candidatesSeen++
+            if (!RenderReuse.allowed(option.credit, excluded)) return null
+            val match = SearchTerms.matches(terms, option.text)
+            if (!match) rejectedByText++
+            if (option.credit.key in used) {
+                if (!replacing) repeated.putIfAbsent(option.credit.key, option)
+                return null
+            }
+            if (!match) {
+                approximate.putIfAbsent(option.credit.key, option)
+                return null
+            }
+            if (now() >= searchDeadline) return null
+            return choose(option, false)
+        }
+
+        suspend fun loadBank(bank: StockSource, candidate: StockClip, direction: String, size: Long): File? {
+            val local = File.createTempFile("stock-", ".mp4", dir)
+            var success = false
+            try {
+                val clip = hydrated[candidate.credit.key] ?: bank.hydrate(candidate).also {
+                    hydrated[candidate.credit.key] = it
                 }
-                progress(bank.name)
-                val candidates = try {
-                    val cacheKey = Triple(bank.name, term, bank.cacheOrientation(direction))
-                    memory[cacheKey] ?: bank.search(term, direction).also { memory[cacheKey] = it }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: StockError) {
-                    warning = bank.name + ": " + e.message.orEmpty()
-                    warnings += requireNotNull(warning)
-                    continue
-                } catch (_: Exception) {
-                    warning = bank.name + ": respuesta inválida o sin red"
-                    warnings += requireNotNull(warning)
-                    continue
-                }
-                for (candidate in candidates) {
-                    if (!RenderReuse.allowed(candidate.credit, excluded)) continue
-                    if (!allowRepeat && candidate.credit.key in used) continue
-                    if (candidate.seconds > 0 && candidate.seconds * 1000 < size) continue
-                    val seen = candidatesByBank.getOrPut(bank.name) { mutableSetOf() }
-                    if (candidate.credit.key !in seen && seen.size >= 4) continue
-                    seen.add(candidate.credit.key)
-                    if (android.os.SystemClock.elapsedRealtime() >= deadline) return null
-                    val clip = try {
-                        hydrated[candidate.credit.key] ?: bank.hydrate(candidate).also {
-                            hydrated[candidate.credit.key] = it
-                        }
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (_: Exception) {
-                        warnings += bank.name + ": no se pudo resolver el archivo"
-                        continue
-                    }
-                    val file = StockClips.choose(clip.files, direction) ?: continue
-                    if (!attempted.add(file.url)) continue
-                    if (android.os.SystemClock.elapsedRealtime() >= deadline) return null
-                    val local = File.createTempFile("stock-", ".mp4", dir)
-                    var success = false
+                val file = StockClips.choose(clip.files, direction) ?: return null
+                require(now() < deadline)
+                require(StatFs(dir.path).availableBytes > StockClips.MAX_BYTES + 32L * 1024 * 1024)
+                if (file.hls) {
+                    val ts = File.createTempFile("stock-", ".ts", dir)
                     try {
-                        require(StatFs(dir.path).availableBytes > StockClips.MAX_BYTES + 32L * 1024 * 1024)
-                        if (file.hls) {
-                            val ts = File.createTempFile("stock-", ".ts", dir)
-                            try {
-                                val seconds = downloadHls(file, ts, remaining / 1000.0, deadline)
-                                require(seconds * 1000 >= minOf(size, 38_000L))
-                                local.delete()
-                                convertHls(ts, local, format)
-                            } finally {
-                                ts.delete()
-                            }
-                        } else if (file.hosts.isNotEmpty()) {
-                            scopedDownload(file, local, deadline)
-                        } else {
-                            request(file.url) { input ->
-                                local.outputStream().use { copyBounded(input, it, StockClips.MAX_BYTES) }
-                            }
-                        }
-                        require(durationMs(local) >= if (file.hls) minOf(size, 38_000L) else size)
-                        used.add(clip.credit.key)
-                        success = true
-                        return ResolvedClip(local, clip.credit)
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (_: Exception) {
-                        warning = bank.name + ": no se pudo descargar un clip válido"
-                        warnings += requireNotNull(warning)
+                        val seconds = downloadHls(file, ts, remaining / 1000.0, deadline)
+                        require(seconds * 1000 >= minOf(size, 38_000L))
+                        local.delete()
+                        convertHls(ts, local, format)
                     } finally {
-                        if (!success) local.delete()
+                        ts.delete()
+                    }
+                } else if (file.hosts.isNotEmpty()) {
+                    scopedDownload(file, local, deadline)
+                } else {
+                    request(file.url) { input ->
+                        local.outputStream().use { copyBounded(input, it, StockClips.MAX_BYTES) }
                     }
                 }
+                require(durationMs(local) >= if (file.hls) minOf(size, 38_000L) else size)
+                success = true
+                return local
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                warnings += bank.name + ": no se pudo descargar un clip válido"
+                return null
+            } finally {
+                if (!success) local.delete()
             }
-            return null
         }
-        fromLibrary(false)?.let { return@withContext it }
-        fromBanks(false)?.let { return@withContext it }
-        if (previous != null && RenderReuse.allowed(previous.credit, excluded) &&
-            previous.file.isFile && durationMs(previous.file) >= minimum) {
-            return@withContext previous
+
+        val libraryName = "Biblioteca de Clipoteca"
+        val sources = (if (mode == ClipMode.BANKS) emptyList() else listOf(libraryName)) + banks.map { it.name }
+        val plan = SearchTerms.plan(sources, terms)
+        for (step in plan) {
+            if (now() >= searchDeadline) break
+            val foundBy = step.source + " con «" + step.term + "» (" + step.language + ")"
+            attemptedSteps += foundBy
+            progress(step.source)
+            try {
+                if (step.source == libraryName) {
+                    for (clip in library.search(step.term).sortedByDescending { it.pixels }) {
+                        if (clip.id in excluded) continue
+                        val option = Option(clip.credit, clip.text, foundBy, clip.duration) { size ->
+                            var local: File? = null
+                            try {
+                                val cached = library.download(clip, size)
+                                val target = File.createTempFile("library-", ".mp4", dir)
+                                local = target
+                                cached.copyTo(target, overwrite = true)
+                                target
+                            } catch (e: CancellationException) {
+                                local?.delete()
+                                throw e
+                            } catch (_: Exception) {
+                                local?.delete()
+                                null
+                            }
+                        }
+                        consider(option)?.let { return@withContext it }
+                    }
+                } else {
+                    val bank = banks.first { it.name == step.source }
+                    val seen = candidatesByBank.getOrPut(bank.name) { mutableSetOf() }
+                    val key = listOf(bank.name, step.language, step.term, bank.cacheOrientation(orientation))
+                    val candidates = memory[key] ?: bank.search(step.term, orientation, step.language)
+                        .also { memory[key] = it }
+                    for (candidate in candidates) {
+                        if (!RenderReuse.allowed(candidate.credit, excluded)) continue
+                        if (replacing && candidate.credit.key in used) continue
+                        // Cap fresh download attempts, not discovery of text matches in later languages.
+                        val match = SearchTerms.matches(terms, candidate.text)
+                        if (match && candidate.credit.key !in seen && seen.size >= (if (replacing) 12 else 4))
+                            continue
+                        if (match) seen.add(candidate.credit.key)
+                        val option = Option(candidate.credit, candidate.text, foundBy, candidate.seconds) { size ->
+                            loadBank(bank, candidate, orientation, size)
+                        }
+                        consider(option)?.let { return@withContext it }
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                warnings += step.source + ": respuesta inválida o sin red"
+            }
         }
-        fromLibrary(true)?.let { return@withContext it }
-        fromBanks(true)?.let { return@withContext it }
-        if (excluded.isNotEmpty()) throw StockError(
-            "No quedan más clips para esta escena: cambia el término o activa otra fuente"
+        for (option in approximate.values.sortedByDescending { it.seconds >= remaining / 1000.0 }) {
+            if (option.credit.key !in used) choose(option, true)?.let { return@withContext it }
+        }
+        if (!replacing) {
+            if (previous != null && RenderReuse.allowed(previous.credit, excluded) &&
+                previous.file.isFile && durationMs(previous.file) >= minimum) return@withContext previous
+            for (option in repeated.values) {
+                choose(option, !SearchTerms.matches(terms, option.text))?.let { return@withContext it }
+            }
+        }
+        if (replacing) throw StockError(
+            "No quedan clips nuevos para esta escena: cambia el término o activa más fuentes"
         )
-        val detail = warning?.let { " ($it)" }.orEmpty()
-        throw StockError(
-            "Escena $scene: sin clips$detail. Cambia el término, activa un banco o usa un medio propio."
-        )
+        throw StockError("Escena $scene: sin clips. Cambia el término, activa un banco o usa un medio propio.")
     }
 }
-

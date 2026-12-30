@@ -25,6 +25,7 @@ class ChainDiagnostic(private val changed: () -> Unit = {}) {
     val entries: List<ChainEntry> get() = log.toList()
     var calls = 0
         private set
+    val searchTerms = mutableMapOf<String, Map<String, List<String>>>()
     var achieved = 0
         internal set
     var warning: String? = null
@@ -35,6 +36,7 @@ class ChainDiagnostic(private val changed: () -> Unit = {}) {
 
     internal fun start() {
         log.clear()
+        searchTerms.clear()
         calls = 0
         achieved = 0
         warning = null
@@ -119,14 +121,16 @@ En el siglo diecisiete los comerciantes venecianos llevaron el café a Europa y 
 Elige qué se ve en pantalla mientras el narrador dice la frase.
 
 ## Reglas
-- Responde con dos líneas: la primera empieza con es: y la segunda con en:
-- En cada línea, 2 cosas concretas que se puedan filmar, de una o dos palabras, separadas por coma.
-- La línea en: son las mismas cosas en inglés.
+- Responde con cuatro líneas: es:, en:, zh: y ru:.
+- En cada línea, las mismas 2 cosas concretas que se puedan filmar, de una a tres palabras, separadas por coma.
+- Usa español, inglés, chino simplificado y ruso respectivamente.
 
 ## Ejemplo
 Frase: El puerto recibe barcos de carga cada mañana.
 es: puerto, barcos
 en: harbor, ships
+zh: 港口, 船
+ru: порт, корабли
 
 ## Frase
 <frase>
@@ -189,7 +193,7 @@ Resume el tema en una frase de hasta 25 palabras. Conserva nombres propios y fec
     private fun terms(raw: String, language: String): List<String> =
         cleanLines(raw).filter { it.substringBefore(':').trim().equals(language, true) }
             .flatMap { it.substringAfter(':').split(',') }.map { it.trim() }
-            .filter { it.length in 1..40 && words(it).size in 1..3 && it.matches(Regex("[\\p{L}\\p{M} ]+")) }
+            .filter { SearchTerms.valid(it, language) }
             .distinctBy { it.lowercase() }.take(3)
 
     private fun fallback(idea: String): List<String> {
@@ -206,7 +210,7 @@ Resume el tema en una frase de hasta 25 palabras. Conserva nombres propios y fec
         diagnostic.start()
         val target = GenerativeScript.count(seconds)
         val groups = (target + 7) / 8
-        val total = groups + 2 * target + if (original.length > 200) 1 else 0
+        val total = groups + 3 * target + if (original.length > 200) 1 else 0
         var step = 0
         var topic = original
         val ideas = mutableListOf<String>()
@@ -319,25 +323,53 @@ Resume el tema en una frase de hasta 25 palabras. Conserva nombres propios y fec
                     if (say != null) break
                 }
                 next("imágenes de la escena $currentScene")
-                val spoken = say ?: continue
+                val spoken = say
+                if (spoken == null) {
+                    next("traducción omitida")
+                    continue
+                }
                 var es = emptyList<String>()
                 var en = emptyList<String>()
+                var zh = emptyList<String>()
+                var ru = emptyList<String>()
                 for (attempt in 1..2) {
                     val complete = call("imágenes", currentScene, attempt,
-                        fill(IMAGES, "say" to spoken), 48, 0.2f) { raw ->
+                        fill(IMAGES, "say" to spoken), 64, 0.2f) { raw ->
                         val spanish = terms(raw, "es")
                         val english = terms(raw, "en")
                         if (spanish.isNotEmpty()) es = spanish
                         if (english.isNotEmpty()) en = english
-                        val valid = spanish.isNotEmpty() && english.isNotEmpty()
+                        terms(raw, "zh").takeIf { it.isNotEmpty() }?.let { zh = it }
+                        terms(raw, "ru").takeIf { it.isNotEmpty() }?.let { ru = it }
+                        val valid = es.isNotEmpty() && en.isNotEmpty()
                         valid to if (valid) "aceptada" else "rechazada: faltan términos en un idioma"
                     }
                     if (complete) break
                     if (attempt == 2) es = fallback(idea)
                 }
                 if (es.isEmpty()) es = fallback(idea)
-                if (en.isEmpty()) en = es
-                scenes += Scene("ia-" + (scenes.size + 1), "fact", idea, spoken,
+                next("traducción de la escena $currentScene")
+                if (en.isNotEmpty() && (zh.isEmpty() || ru.isEmpty())) {
+                    try {
+                        call("traducción", currentScene, 1,
+                            "Traduce estas palabras al chino simplificado y al ruso. " +
+                                "Solo dos líneas: zh: y ru:, términos separados por coma.\n" + en.joinToString(", "),
+                            48, 0.2f) { raw ->
+                            if (zh.isEmpty()) zh = terms(raw, "zh")
+                            if (ru.isEmpty()) ru = terms(raw, "ru")
+                            Unit to if (zh.isNotEmpty() && ru.isNotEmpty()) "aceptada" else "incompleta"
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        // The dictionary is a safe partial fallback.
+                    }
+                }
+                val expanded = SearchTerms.expand(mapOf("es" to es, "en" to en, "zh" to zh, "ru" to ru))
+                val id = "ia-" + (scenes.size + 1)
+                diagnostic.searchTerms[id] = expanded
+                if (en.isEmpty()) en = expanded["en"].orEmpty().ifEmpty { es }
+                scenes += Scene(id, "fact", idea, spoken,
                     query = Query(es, en), prompt = idea)
                 previous = spoken
                 diagnostic.achieved = scenes.size

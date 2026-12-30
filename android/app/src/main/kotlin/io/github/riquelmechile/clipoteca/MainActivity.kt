@@ -186,8 +186,8 @@ private fun App(resumeCount: Int){
             }
         }
     }
-    if (generate) GenerateDialog(engines, settings.aspect, inputs.isNotEmpty(), { generate = false }) { script, motor ->
-        RenderStore.importScript(script)
+    if (generate) GenerateDialog(engines, settings.aspect, inputs.isNotEmpty(), { generate = false }) { script, motor, terms ->
+        RenderStore.importScript(script, terms)
         RenderStore.settings.value = RenderStore.settings.value.copy(scriptEngine = motor.label)
         RenderStore.save(context)
     }

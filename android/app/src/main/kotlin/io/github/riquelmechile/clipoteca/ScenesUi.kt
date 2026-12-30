@@ -88,6 +88,7 @@ internal fun ScenesPanel(
                                     } ?: ClipIcon("Reproducir")
                                 }
                                 Text(item.title.ifBlank { "Escena" }, maxLines = 2)
+                                if (item.approximate) Text("aproximado", color = Bruma)
                                 TextButton(enabled = enabled, onClick = { selected = item.id },
                                     contentPadding = PaddingValues(0.dp)) {
                                     Text(if (item.replaceable) "Cambiar clip" else "Cambiar medio",
@@ -102,6 +103,8 @@ internal fun ScenesPanel(
         }
     }
     if (scene != null) ClipSheet(scene.title.ifBlank { "Escena" }, { selected = null }) {
+        if (scene.foundBy.isNotBlank()) Text("Encontrado en " + scene.foundBy)
+        if (scene.approximate) Text("Clip aproximado: ninguna fuente tenía uno que coincidiera con la escena")
         for (credit in scene.clips.map { it.credit }.distinctBy { it.key }) {
             Text(listOf(credit.source, credit.author, credit.license).filter { it.isNotBlank() }
                 .joinToString(", "))

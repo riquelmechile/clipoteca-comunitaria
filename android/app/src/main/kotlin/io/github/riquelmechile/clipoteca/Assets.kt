@@ -84,14 +84,15 @@ internal fun sha256(file: File): String {
     return digest.digest().joinToString("") { "%02x".format(it) }
 }
 
-private data class LibraryClip(
+internal data class LibraryClip(
     val id: String,
     val url: String,
     val duration: Double,
     val pixels: Long,
     val bytes: Long,
     val sha: String,
-    val credit: ClipCredit
+    val credit: ClipCredit,
+    val text: String = "",
 )
 
 class Library(private val context: Context) : FuenteClips {
@@ -102,12 +103,12 @@ class Library(private val context: Context) : FuenteClips {
 
     private val searches = mutableMapOf<String, List<LibraryClip>>()
 
-    private suspend fun search(query: String): List<LibraryClip> {
+    internal suspend fun search(query: String): List<LibraryClip> {
         searches[query]?.let { return it }
         val body = buildJsonObject {
             put("query", query)
             putJsonObject("filters") {
-                put("limit", 5)
+                put("limit", 20)
                 put("import_if_missing", false)
             }
         }.toString()
@@ -131,13 +132,15 @@ class Library(private val context: Context) : FuenteClips {
                         "Biblioteca de Clipoteca", clip.getValue("id").jsonPrimitive.content,
                         origin = (clip["source"] as? JsonObject)?.get("provider")?.jsonPrimitive
                             ?.contentOrNull.orEmpty()
-                    )
+                    ),
+                    clipText(clip["title"], clip["description"], clip["tags"],
+                        (clip["source"] as? JsonObject)?.get("source_title"))
                 )
             }.getOrNull()
         }.also { searches[query] = it }
     }
 
-    private suspend fun download(clip: LibraryClip, minimumMs: Long): File {
+    internal suspend fun download(clip: LibraryClip, minimumMs: Long): File {
         require(clip.bytes in 1..VIDEO_LIMIT && clip.sha.matches(Regex("[a-f0-9]{64}")))
         val dir = File(context.cacheDir, "clips").apply { mkdirs() }
         val target = File(dir, clip.sha + ".mp4")
@@ -219,6 +222,15 @@ class Library(private val context: Context) : FuenteClips {
             "Escena $scene: no hay un clip válido de duración suficiente. Cambia el término o usa un medio propio."
         )
     }
+}
+
+internal fun searchTermsFor(input: Input): Map<String, List<String>> {
+    if (input.searchTerms.isNotEmpty()) return SearchTerms.expand(input.searchTerms)
+    val q = input.scene.query
+    val manual = q != null && q.es == listOf(input.search.take(80)) && q.en == q.es
+    return if (manual || q == null) SearchTerms.expand(mapOf(
+        SearchTerms.detectLanguage(input.search) to listOf(input.search.trim()),
+    )) else SearchTerms.expand(mapOf("es" to q.es, "en" to q.en))
 }
 
 internal fun phrasesFor(input: Input): List<String> =

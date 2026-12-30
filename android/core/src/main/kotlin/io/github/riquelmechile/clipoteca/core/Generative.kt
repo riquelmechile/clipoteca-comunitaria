@@ -14,15 +14,17 @@ interface MotorGuionGenerativo {
 }
 
 object GenerativeScript {
-    const val SYSTEM = "Devuelve JSON con scenes: arreglo de objetos title, say, es, en. " +
+    const val SYSTEM = "Devuelve JSON con scenes: arreglo de objetos title, say, es, en, zh, ru. " +
         "Título de 2 a 5 palabras, narración en español neutro de 12 a 28 palabras, sin emojis ni marcas. " +
-        "es y en: 1 a 3 sustantivos concretos visuales de una sola palabra cada uno, en su idioma."
+        "es, en, zh y ru: 1 a 3 términos visuales concretos, en español, inglés, chino simplificado y ruso."
 
     fun count(seconds: Int): Int = (seconds / 7.0).roundToInt().coerceIn(3, AppVideo.MAX_SCENES)
 
     private fun words(text: String) = text.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
 
-    fun parse(text: String): List<Scene> {
+    fun parse(text: String): List<Scene> = parseWithTerms(text).map { it.first }
+
+    fun parseWithTerms(text: String): List<Pair<Scene, Map<String, List<String>>>> {
         val first = text.indexOf('[')
         val last = text.lastIndexOf(']')
         if (first < 0 || last <= first) return emptyList()
@@ -36,17 +38,18 @@ object GenerativeScript {
                     require(value.isString)
                     return value.content
                 }
-                fun terms(key: String): List<String> = obj.getValue(key).jsonArray.mapNotNull {
+                fun terms(key: String): List<String> = (obj[key] as? JsonArray).orEmpty().mapNotNull {
                     val value = it as? JsonPrimitive
                     value?.takeIf { v -> v.isString }?.content?.trim()
-                        ?.takeIf { v -> v.length in 1..80 && v.matches(Regex("[\\p{L}\\p{M}]+")) }
+                        ?.takeIf { v -> SearchTerms.valid(v, key) }
                 }.distinct().take(3)
                 val title = words(string("title")).take(5).joinToString(" ").take(60).trim()
                 val say = words(string("say")).take(28).joinToString(" ").take(400).trim()
                 val es = terms("es")
                 val en = terms("en")
                 require(words(title).size >= 2 && words(say).size >= 12 && es.isNotEmpty() && en.isNotEmpty())
-                Scene("pending", "fact", title, say, query = Query(es, en), prompt = title)
+                Scene("pending", "fact", title, say, query = Query(es, en), prompt = title) to
+                    SearchTerms.expand(mapOf("es" to es, "en" to en, "zh" to terms("zh"), "ru" to terms("ru")))
             }.getOrNull()
         }
     }
@@ -64,6 +67,7 @@ object GenerativeScript {
         if (motor.tareasCortas) {
             return ChainedScript.create(motor, topic, seconds, aspect, diagnostic, stepProgress)
         }
+        diagnostic.searchTerms.clear()
         val total = count(seconds)
         val scenes = mutableListOf<Scene>()
         while (scenes.size < total) {
@@ -73,12 +77,16 @@ object GenerativeScript {
                 " a " + (scenes.size + size) + " de " + total +
                 ". No repitas títulos: " + scenes.joinToString(", ") { it.title } +
                 ". Genera exactamente " + size + " escenas."
-            fun fresh(response: String) = parse(response).distinctBy { it.title.lowercase() }
-                .filter { scene -> scenes.none { it.title.equals(scene.title, ignoreCase = true) } }.take(size)
+            fun fresh(response: String) = parseWithTerms(response).distinctBy { it.first.title.lowercase() }
+                .filter { (scene, _) -> scenes.none { it.title.equals(scene.title, ignoreCase = true) } }.take(size)
             var batch = fresh(motor.generate(SYSTEM, prompt))
             if (batch.isEmpty()) batch = fresh(motor.generate(SYSTEM, prompt))
             require(batch.isNotEmpty()) { "Respuesta vacía o inválida; vuelve a intentar" }
-            scenes += batch.mapIndexed { i, scene -> scene.copy(id = "ia-" + (scenes.size + i + 1)) }
+            scenes += batch.mapIndexed { i, (scene, terms) ->
+                val id = "ia-" + (scenes.size + i + 1)
+                diagnostic.searchTerms[id] = terms
+                scene.copy(id = id)
+            }
         }
         return Script(topic.take(120), aspect, AppVideo.position(scenes)).validateApp()
     }

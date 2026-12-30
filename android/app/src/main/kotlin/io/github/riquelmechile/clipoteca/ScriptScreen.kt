@@ -301,7 +301,7 @@ private fun SceneEditor(
     }
     if (input.source == Source.BIBLIOTECA) {
         OutlinedTextField(input.search, {
-            update(input.copy(search = it.take(200), scene = input.scene.copy(
+            update(input.copy(search = it.take(200), searchTerms = emptyMap(), scene = input.scene.copy(
                 query = Query(listOf(it.take(80)), listOf(it.take(80))), prompt = it.take(200),
             )))
         }, label = { Text("Buscar clip") }, enabled = enabled, modifier = Modifier.fillMaxWidth())

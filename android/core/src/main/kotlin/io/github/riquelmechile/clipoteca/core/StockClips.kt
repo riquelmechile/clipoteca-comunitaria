@@ -36,6 +36,7 @@ data class StockClip(
     val files: List<StockFile>,
     val locator: String = "",
     val bytes: Long = 0,
+    val text: String = "",
 )
 
 object StockClips {
@@ -101,7 +102,9 @@ object StockClips {
         }
         val seconds = clip.seconds()
         if (id.isBlank() || !seconds.isFinite() || seconds <= 0 || files.isEmpty()) null
-        else StockClip(ClipCredit("Pexels", id, user.str("name"), page(clip.str("url"))), seconds, files)
+        else StockClip(ClipCredit("Pexels", id, user.str("name"), page(clip.str("url"))), seconds, files,
+            text = (clipText(clip) + " " + page(clip.str("url")).trimEnd('/').substringAfterLast('/')
+                .replace('-', ' ')).take(500))
     }
 
     fun pixabay(root: JsonElement): List<StockClip> = root.obj().array("hits").mapNotNull { item ->
@@ -115,7 +118,8 @@ object StockClips {
         }
         val seconds = clip.seconds()
         if (id.isBlank() || !seconds.isFinite() || seconds <= 0 || files.isEmpty()) null
-        else StockClip(ClipCredit("Pixabay", id, clip.str("user"), page(clip.str("pageURL"))), seconds, files)
+        else StockClip(ClipCredit("Pixabay", id, clip.str("user"), page(clip.str("pageURL"))), seconds, files,
+            text = clipText(clip))
     }
 }
 

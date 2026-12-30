@@ -14,6 +14,12 @@ data class SceneResult(
     val durationMs: Long,
     val replaceable: Boolean,
     val clips: List<SceneClip>,
+    val approximate: Boolean = false,
+    val foundBy: String = "",
+    val terms: Map<String, List<String>> = emptyMap(),
+    val attemptedSteps: List<String> = emptyList(),
+    val candidatesSeen: Int = 0,
+    val rejectedByText: Int = 0,
 )
 
 object RenderReuse {

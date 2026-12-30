@@ -16,7 +16,7 @@ class ChainedScriptTest {
     )
     private fun say(i: Int) =
         "En esta región las personas observan el paisaje y estudian sus cambios durante la temporada número $i."
-    private val images = "es: montaña, río\nen: mountain, river"
+    private val images = "es: montaña, río\nen: mountain, river\nzh: 山, 河流\nru: гора, река"
     private fun <T> run(block: suspend () -> T): T {
         var result: Result<T>? = null
         block.startCoroutine(object : Continuation<T> {
@@ -56,11 +56,26 @@ class ChainedScriptTest {
         val script = create(motor, diagnostic = log)
         assertEquals(8, script.scenes.size)
         assertEquals(17, log.calls)
-        assertEquals(listOf(160) + List(8) { listOf(96, 48) }.flatten(), motor.options.map { it.maxOutputTokens })
+        assertEquals(listOf(160) + List(8) { listOf(96, 64) }.flatten(), motor.options.map { it.maxOutputTokens })
         assertEquals(60000L, motor.options.first().timeoutMs)
         assertTrue(motor.options.drop(1).all { it.timeoutMs == 30000L && it.maxOutputTokens <= 256 })
         assertEquals("STOP", log.entries.first().finishReason)
         assertEquals("ia-8", script.scenes.last().id)
+    }
+
+    @Test fun missingLanguagesTranslateOrUseDictionary() {
+        for (translation in listOf("zh: 山, 河流\nru: гора, река", "sin traducción")) {
+            val data = responses(8)
+            data[2] = "es: montaña, río\nen: mountain, river"
+            data.add(3, translation)
+            val diagnostic = ChainDiagnostic()
+            val motor = Fake(data)
+            create(motor, diagnostic = diagnostic)
+            assertEquals(18, diagnostic.calls)
+            assertEquals(48, motor.options[3].maxOutputTokens)
+            assertEquals(listOf("山", "河流"), diagnostic.searchTerms["ia-1"]?.get("zh"))
+            assertEquals(listOf("гора", "река"), diagnostic.searchTerms["ia-1"]?.get("ru"))
+        }
     }
 
     @Test fun outlineCleaningAndRetry() {
@@ -76,7 +91,7 @@ class ChainedScriptTest {
         val data = responses(8)
         data[1] = (say(0) + " ").repeat(3)
         data[2] = "formato incorrecto"
-        data.add(3, "en: mountains, river")
+        data.add(3, "en: mountains, river\nzh: 山, 河流\nru: гора, река")
         val script = create(Fake(data))
         assertEquals(say(0), script.scenes.first().say)
         assertEquals(listOf("montañas", "Origen"), script.scenes.first().query?.es)
