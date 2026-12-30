@@ -16,6 +16,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import com.google.mlkit.genai.common.FeatureStatus
 import io.github.riquelmechile.clipoteca.core.ClipCredit
+import io.github.riquelmechile.clipoteca.core.ChainedScript
+import io.github.riquelmechile.clipoteca.core.GenerationOptions
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -101,7 +103,17 @@ internal fun PublishPanel(
             try {
                 val engine = if (motor == ScriptEngine.NANO) NanoEngine else CloudScript(motor, settings)
                 val title = RenderStore.lastRequest?.settings?.title.orEmpty()
-                val generated = engine.generate(
+                val generated = if (engine.tareasCortas) {
+                    val response = engine.generate(
+                        ChainedScript.SYSTEM,
+                        "## Tarea\nEscribe una oración de hasta 30 palabras para describir el video." +
+                            "\n## Tema\n<tema>\n$title\n</tema>",
+                        GenerationOptions(96, 0.6f, 60000L),
+                    )
+                    ChainedScript.cleanDescription(response.text).also {
+                        require(it.isNotBlank()) { "Descripción vacía" }
+                    }
+                } else engine.generate(
                     "Escribe en español una descripción breve para publicar un video y hasta 8 hashtags.",
                     title
                 ).take(1600)

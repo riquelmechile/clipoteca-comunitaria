@@ -1,0 +1,141 @@
+package io.github.riquelmechile.clipoteca.core
+
+import kotlin.coroutines.Continuation
+import kotlin.coroutines.EmptyCoroutineContext
+import kotlin.coroutines.startCoroutine
+import kotlin.coroutines.cancellation.CancellationException
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
+
+class ChainedScriptTest {
+    private val ideas = listOf(
+        "Origen de las montañas", "Ríos de la cordillera", "Fauna del valle", "Bosques de altura",
+        "Pueblos de la región", "Clima de invierno", "Caminos de montaña", "Futuro del paisaje",
+    )
+    private fun say(i: Int) =
+        "En esta región las personas observan el paisaje y estudian sus cambios durante la temporada número $i."
+    private val images = "es: montaña, río\nen: mountain, river"
+    private fun <T> run(block: suspend () -> T): T {
+        var result: Result<T>? = null
+        block.startCoroutine(object : Continuation<T> {
+            override val context = EmptyCoroutineContext
+            override fun resumeWith(value: Result<T>) { result = value }
+        })
+        return checkNotNull(result).getOrThrow()
+    }
+
+    private class Fake(val responses: MutableList<Any>, override val tareasCortas: Boolean = true) :
+        MotorGuionGenerativo {
+        override val capabilities = Capabilities(false, false, false)
+        val options = mutableListOf<GenerationOptions>()
+        override suspend fun generate(
+            system: String, prompt: String, options: GenerationOptions,
+        ): GenerationResponse {
+            this.options += options
+            val item = responses.removeAt(0)
+            if (item is Exception) throw item
+            return GenerationResponse(item as String, "STOP")
+        }
+        override suspend fun waitAfterBusy() = Unit
+    }
+
+    private fun responses(n: Int): MutableList<Any> = mutableListOf<Any>(
+        ideas.take(n).joinToString("\n"),
+    ).apply { repeat(n) { add(say(it)); add(images) } }
+
+    private fun create(fake: Fake, seconds: Int = 56, diagnostic: ChainDiagnostic = ChainDiagnostic(),
+                       topic: String = "Montañas"): Script = run {
+        GenerativeScript.create(fake, topic, seconds, "9:16", diagnostic) { _, _, _ -> }.validateApp()
+    }
+
+    @Test fun cleanChainAndOptions() {
+        val motor = Fake(responses(8))
+        val log = ChainDiagnostic()
+        val script = create(motor, diagnostic = log)
+        assertEquals(8, script.scenes.size)
+        assertEquals(17, log.calls)
+        assertEquals(listOf(160) + List(8) { listOf(96, 48) }.flatten(), motor.options.map { it.maxOutputTokens })
+        assertEquals(60000L, motor.options.first().timeoutMs)
+        assertTrue(motor.options.drop(1).all { it.timeoutMs == 30000L && it.maxOutputTokens <= 256 })
+        assertEquals("STOP", log.entries.first().finishReason)
+        assertEquals("ia-8", script.scenes.last().id)
+    }
+
+    @Test fun outlineCleaningAndRetry() {
+        val data = responses(8)
+        data[0] = "1. «" + ideas[0] + "»\n• **" + ideas[1] + "**\nRespuesta: sí\n"
+        data.add(1, ideas.drop(2).joinToString("\n"))
+        val motor = Fake(data)
+        assertEquals(ideas, create(motor).scenes.map { it.title })
+        assertEquals(18, motor.options.size)
+    }
+
+    @Test fun longNarrationAndBrokenImages() {
+        val data = responses(8)
+        data[1] = (say(0) + " ").repeat(3)
+        data[2] = "formato incorrecto"
+        data.add(3, "en: mountains, river")
+        val script = create(Fake(data))
+        assertEquals(say(0), script.scenes.first().say)
+        assertEquals(listOf("montañas", "Origen"), script.scenes.first().query?.es)
+        assertEquals(listOf("mountains", "river"), script.scenes.first().query?.en)
+    }
+
+    @Test fun invalidNarrationOmitsOnlyOneScene() {
+        val data = responses(8)
+        data[1] = "no"
+        data[2] = "no"
+        val log = ChainDiagnostic()
+        assertEquals(7, create(Fake(data), diagnostic = log).scenes.size)
+        assertTrue(log.warning != null)
+    }
+
+    @Test fun partialAndEarlyFailure() {
+        val data = responses(8)
+        data[9] = IllegalArgumentException("cuota")
+        val log = ChainDiagnostic()
+        assertEquals(4, create(Fake(data), diagnostic = log).scenes.size)
+        assertTrue(log.warning.orEmpty().contains("escena 5 de 8"))
+        val early = responses(8)
+        early[3] = IllegalArgumentException("cuota")
+        assertFailsWith<IllegalArgumentException> { create(Fake(early)) }
+    }
+
+    @Test fun cancellationAndBusy() {
+        val data = responses(8)
+        data[9] = CancellationException("cancelado")
+        assertFailsWith<CancellationException> { create(Fake(data)) }
+        val retry = responses(8)
+        retry.add(1, GenerationBusy("ocupado"))
+        assertEquals(8, create(Fake(retry)).scenes.size)
+    }
+
+    @Test fun condensationAndLogBounds() {
+        val log = ChainDiagnostic()
+        val data = responses(8)
+        data.add(0, "Montañas y sus paisajes")
+        val motor = Fake(data)
+        create(motor, diagnostic = log, topic = "Montañas ".repeat(30))
+        assertEquals(64, motor.options.first().maxOutputTokens)
+        repeat(130) {
+            log.add(ChainEntry("prueba", 1, 1, 0, 0, 0, null, "aceptada", "x"))
+        }
+        assertEquals(120, log.entries.size)
+        val long = responses(8)
+        long[1] = ("texto largo\n").repeat(80)
+        long.add(2, say(0))
+        val diagnostic = ChainDiagnostic()
+        create(Fake(long), diagnostic = diagnostic)
+        assertTrue(diagnostic.entries.all { it.raw.length <= 160 && '\n' !in it.raw })
+    }
+
+    @Test fun cloudStillUsesJson() {
+        val json = """[{"title":"Puerto antiguo","say":"El puerto reúne barcos y personas que recorren sus calles """ +
+            """junto al mar cada día","es":["puerto"],"en":["harbor"]}]"""
+        val unique = List(4) { json.replace("Puerto antiguo", "Puerto antiguo $it") }
+        val motor = Fake(unique.map { it as Any }.toMutableList(), false)
+        assertEquals(4, create(motor, 30).scenes.size)
+    }
+}

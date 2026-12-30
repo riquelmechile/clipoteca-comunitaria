@@ -11,6 +11,9 @@ import com.google.mlkit.genai.prompt.TextPart
 import com.google.mlkit.genai.prompt.generateContentRequest
 import io.github.riquelmechile.clipoteca.core.Capabilities
 import io.github.riquelmechile.clipoteca.core.MotorGuionGenerativo
+import io.github.riquelmechile.clipoteca.core.GenerationOptions
+import io.github.riquelmechile.clipoteca.core.GenerationResponse
+import io.github.riquelmechile.clipoteca.core.GenerationBusy
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
@@ -18,6 +21,7 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 
 internal data class NanoFailure(
     val type: String, val code: Int?, val message: String?, val brief: String? = message,
@@ -71,6 +75,8 @@ internal data class NanoStatus(
 
 internal object NanoEngine : MotorGuionGenerativo {
     override val capabilities = Capabilities(false, false, false)
+    override val tareasCortas = true
+    override suspend fun waitAfterBusy() { delay(5000L) }
     private val client: GenerativeModel by lazy { Generation.getClient() }
     private val inference = Mutex()
 
@@ -128,17 +134,19 @@ internal object NanoEngine : MotorGuionGenerativo {
         }
     }
 
-    override suspend fun generate(system: String, prompt: String): String {
+    override suspend fun generate(
+        system: String, prompt: String, options: GenerationOptions,
+    ): GenerationResponse {
         try {
-            return withTimeout(60000L) {
+            return withTimeoutOrNull(options.timeoutMs) {
                 inference.withLock {
                     require(client.checkStatus() == FeatureStatus.AVAILABLE) {
                         "Gemini Nano no está disponible todavía"
                     }
                     val limit = client.getTokenLimit()
                     val estimatedInput = (system.length + prompt.length) / 2 + 64
-                    val output = (limit - estimatedInput).coerceAtMost(1536)
-                    require(output >= 256) { "El tema excede el contexto de Gemini Nano" }
+                    val output = options.maxOutputTokens
+                    require(limit - estimatedInput >= output) { "El tema excede el contexto de Gemini Nano" }
                     val features = try {
                         client.getAvailableFeatures()
                     } catch (e: CancellationException) {
@@ -153,7 +161,7 @@ internal object NanoEngine : MotorGuionGenerativo {
                     val request = generateContentRequest(TextPart(input)) {
                         if (hasSystem) systemInstruction = SystemInstruction(system)
                         if (Feature.THINKING_MODE in features) enableThinking = false
-                        temperature = 0.4f
+                        temperature = options.temperature
                         maxOutputTokens = output
                     }
                     val response = try {
@@ -163,14 +171,18 @@ internal object NanoEngine : MotorGuionGenerativo {
                         delay(1500L)
                         client.generateContent(request)
                     }
-                    response.candidates.firstOrNull()?.text.orEmpty()
+                    val candidate = response.candidates.firstOrNull()
+                    GenerationResponse(candidate?.text.orEmpty(), candidate?.finishReason?.toString())
                 }
-            }
-        } catch (e: TimeoutCancellationException) {
-            throw IllegalArgumentException("Gemini Nano superó los 60 segundos de espera", e)
+            } ?: throw IllegalArgumentException(
+                "Gemini Nano superó los " + options.timeoutMs / 1000 + " segundos de espera"
+            )
         } catch (e: CancellationException) {
             throw e
         } catch (e: GenAiException) {
+            if (e.errorCode == GenAiException.ErrorCode.BUSY) {
+                throw GenerationBusy(NanoFailure.from(e).userMessage(), e)
+            }
             throw IllegalArgumentException(NanoFailure.from(e).userMessage(), e)
         } catch (e: IllegalArgumentException) {
             throw e

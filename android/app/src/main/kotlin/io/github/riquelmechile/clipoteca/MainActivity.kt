@@ -190,7 +190,6 @@ private fun App(resumeCount: Int){
         RenderStore.importScript(script)
         RenderStore.settings.value = RenderStore.settings.value.copy(scriptEngine = motor.label)
         RenderStore.save(context)
-        generate = false
     }
     paste?.let { value ->
         AlertDialog(

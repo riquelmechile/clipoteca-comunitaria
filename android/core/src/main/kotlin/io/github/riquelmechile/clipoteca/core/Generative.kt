@@ -5,7 +5,12 @@ import kotlin.math.roundToInt
 
 interface MotorGuionGenerativo {
     val capabilities: Capabilities
-    suspend fun generate(system: String, prompt: String): String
+    val tareasCortas: Boolean get() = false
+    suspend fun generate(system: String, prompt: String, options: GenerationOptions): GenerationResponse
+    suspend fun generate(system: String, prompt: String): String =
+        generate(system, prompt, GenerationOptions()).text
+
+    suspend fun waitAfterBusy() { Thread.sleep(5000) }
 }
 
 object GenerativeScript {
@@ -51,9 +56,14 @@ object GenerativeScript {
         topic: String,
         seconds: Int,
         aspect: String,
+        diagnostic: ChainDiagnostic = ChainDiagnostic(),
+        stepProgress: (Int, Int, String) -> Unit = { _, _, _ -> },
         progress: (Int, Int, Int) -> Unit,
     ): Script {
         require(topic.isNotBlank() && topic.length <= 1000) { "Escribe un tema de hasta 1000 caracteres" }
+        if (motor.tareasCortas) {
+            return ChainedScript.create(motor, topic, seconds, aspect, diagnostic, stepProgress)
+        }
         val total = count(seconds)
         val scenes = mutableListOf<Scene>()
         while (scenes.size < total) {

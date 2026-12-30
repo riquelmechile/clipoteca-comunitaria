@@ -102,7 +102,11 @@ internal class CloudScript(
         }
     }
 
-    override suspend fun generate(system: String, prompt: String): String {
+    override suspend fun generate(
+        system: String, prompt: String, options: GenerationOptions,
+    ): GenerationResponse = GenerationResponse(generateCloud(system, prompt))
+
+    private suspend fun generateCloud(system: String, prompt: String): String {
         require(model.isNotBlank()) { "Selecciona o escribe un modelo en Motores" }
         fun messages(vararg items: Pair<String, String>) = buildJsonArray {
             items.forEach { (role, value) -> add(buildJsonObject { put("role", role); put("content", value) }) }

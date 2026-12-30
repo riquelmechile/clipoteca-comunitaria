@@ -14,6 +14,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import io.github.riquelmechile.clipoteca.core.*
@@ -176,7 +177,7 @@ internal fun EnginesPanel(
                 scope.launch {
                     val start = SystemClock.elapsedRealtime()
                     try {
-                        val response = NanoEngine.generate("Responde en español", "Di hola")
+                        val response = NanoEngine.generate("Responde en español", "Di hola", GenerationOptions(64, 0.2f)).text
                         val seconds = (SystemClock.elapsedRealtime() - start) / 1000.0
                         val elapsed = String.format(Locale.ROOT, "%.2f s", seconds)
                         nanoMessage = (response.ifBlank { "Respuesta vacía" }) + "\nTiempo: " + elapsed
@@ -393,79 +394,166 @@ internal fun GenerateDialog(
     var nanoStatus by remember { mutableStateOf<NanoStatus?>(null) }
     var message by remember { mutableStateOf("") }
     var job by remember { mutableStateOf<Job?>(null) }
+    var generating by remember { mutableStateOf(false) }
+    var partial by remember { mutableStateOf(false) }
+    var details by remember { mutableStateOf(false) }
+    var diagnosticText by remember { mutableStateOf("") }
+    var step by remember { mutableIntStateOf(0) }
+    var steps by remember { mutableIntStateOf(0) }
+    var capped by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val view = LocalView.current
     val running = job != null
+    val short = engine == ScriptEngine.NANO
+    val nanoDurations = listOf("30 s", "1 min", "2 min", "3 min", "5 min")
     LaunchedEffect(Unit) { nanoStatus = NanoEngine.status() }
+    LaunchedEffect(short, duration) {
+        if (short && duration !in nanoDurations) {
+            duration = "5 min"
+            capped = true
+        }
+        if (!short) capped = false
+    }
+    DisposableEffect(view, generating) {
+        val previous = view.keepScreenOn
+        if (generating) view.keepScreenOn = true
+        onDispose { if (generating) view.keepScreenOn = previous }
+    }
     fun cancel() {
         job?.cancel()
         dismiss()
     }
     ClipSheet("Crear con IA", { cancel() }) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (replacing) Text("Al generar correctamente se reemplazará el guion actual.")
-                OutlinedTextField(topic, { topic = it.take(1000) }, label = { Text("Tema") }, enabled = !running)
-                Choice("Duración",
-                    listOf("30 s", "1 min", "2 min", "3 min", "5 min", "10 min", "15 min", "30 min"),
-                    duration, !running) {
-                    duration = it
-                }
-                Choice("Formato", VideoFormat.entries.map { it.aspect }, format, !running) { format = it }
-                Choice("Motor", ScriptEngine.entries.filter {
-                    it != ScriptEngine.MANUAL && (it != ScriptEngine.NANO || nanoStatus?.selectable == true)
-                }.map { it.label }, engine.label, !running) { label ->
-                    engine = ScriptEngine.entries.first { it.label == label }
-                }
-                if (engine == ScriptEngine.NANO && nanoStatus?.state == FeatureStatus.DOWNLOADABLE) {
-                    Text("Este teléfono lo trae. Falta bajar el modelo una vez.")
-                    OutlinedButton(enabled = !running, onClick = {
-                        job = scope.launch {
+            if (replacing && !partial) Text("Al generar correctamente se reemplazará el guion actual.")
+            OutlinedTextField(topic, { topic = it.take(1000) }, label = { Text("Tema") },
+                enabled = !running && !partial)
+            Choice("Duración", if (short) nanoDurations else nanoDurations + listOf("10 min", "15 min", "30 min"),
+                duration, !running && !partial) { duration = it }
+            Choice("Formato", VideoFormat.entries.map { it.aspect }, format, !running && !partial) { format = it }
+            Choice("Motor", ScriptEngine.entries.filter {
+                it != ScriptEngine.MANUAL && (it != ScriptEngine.NANO || nanoStatus?.selectable == true)
+            }.map { it.label }, engine.label, !running && !partial) { label ->
+                engine = ScriptEngine.entries.first { it.label == label }
+            }
+            if (short) {
+                Text("Gemini Nano trabaja por pasos cortos dentro del teléfono. Mantén la app abierta.")
+                if (capped) Text("Con Gemini Nano, hasta 5 minutos")
+            }
+            if (short && nanoStatus?.state == FeatureStatus.DOWNLOADABLE) {
+                Text("Este teléfono lo trae. Falta bajar el modelo una vez.")
+                OutlinedButton(enabled = !running, onClick = {
+                    job = scope.launch {
+                        try {
+                            NanoEngine.download { message = it }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            message = NanoFailure.from(e).userMessage()
+                        } catch (e: LinkageError) {
+                            message = NanoFailure.from(e).userMessage()
+                        } finally {
                             try {
-                                NanoEngine.download { message = it }
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (e: Exception) {
-                                message = NanoFailure.from(e).userMessage()
-                            } catch (e: LinkageError) {
-                                message = NanoFailure.from(e).userMessage()
+                                nanoStatus = NanoEngine.status()
                             } finally {
-                                try {
-                                    nanoStatus = NanoEngine.status()
-                                } finally {
-                                    job = null
-                                }
+                                job = null
                             }
                         }
-                    }) { Text("Descargar") }
-                }
-                if (engine == ScriptEngine.NANO && nanoStatus?.selectable != true) {
-                    Text("Consulta la disponibilidad y los detalles de Gemini Nano en Motores.")
-                }
-                if (engine != ScriptEngine.MANUAL && engine != ScriptEngine.NANO) {
-                    Text("El tema se enviará al proveedor seleccionado y puede generar costos.")
-                }
-                if (running) LinearProgressIndicator(Modifier.fillMaxWidth())
-                Text(message)
+                    }
+                }) { Text("Descargar") }
+            }
+            if (short && nanoStatus?.selectable != true) {
+                Text("Consulta la disponibilidad y los detalles de Gemini Nano en Motores.")
+            }
+            if (engine != ScriptEngine.MANUAL && !short) {
+                Text("El tema se enviará al proveedor seleccionado y puede generar costos.")
+            }
+            if (running) {
+                if (short && generating && steps > 0) {
+                    LinearProgressIndicator(
+                        progress = { (step - 1).coerceAtLeast(0).toFloat() / steps },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                } else LinearProgressIndicator(Modifier.fillMaxWidth())
+            }
+            Text(message)
+            if (diagnosticText.isNotBlank()) {
+                TextButton(onClick = { details = !details }) { Text("Detalles") }
+                if (details) Text(diagnosticText, style = MaterialTheme.typography.bodySmall)
+                TextButton(onClick = {
+                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    clipboard.setPrimaryClip(ClipData.newPlainText("Diagnóstico", diagnosticText))
+                }) { Text("Copiar diagnóstico") }
+            }
         }
-        Button(enabled = !running && topic.isNotBlank() && engine != ScriptEngine.MANUAL &&
-                (engine != ScriptEngine.NANO || nanoStatus?.state == FeatureStatus.AVAILABLE), onClick = {
-                job = scope.launch {
-                    try {
-                        val motor = if (engine == ScriptEngine.NANO) NanoEngine else CloudScript(engine, settings)
-                        val seconds = if (duration == "30 s") 30 else duration.substringBefore(" ").toInt() * 60
-                        val script = GenerativeScript.create(motor, topic, seconds, format) { from, to, total ->
-                            message = "Escenas " + from + " a " + to + " de " + total
-                        }
-                        accept(script, engine)
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: IllegalArgumentException) {
-                        message = e.message ?: "No se pudo generar el guion"
-                    } catch (_: Exception) {
-                        message = "No se pudo generar el guion"
-                    } finally {
-                        job = null
+        if (partial) {
+            Button(onClick = dismiss) { Text("Listo") }
+        } else Button(enabled = !running && topic.isNotBlank() && engine != ScriptEngine.MANUAL &&
+                (!short || nanoStatus?.state == FeatureStatus.AVAILABLE), onClick = {
+            generating = true
+            message = ""
+            details = false
+            diagnosticText = ""
+            step = 0
+            steps = 0
+            job = scope.launch {
+                val motor = if (short) NanoEngine else CloudScript(engine, settings)
+                val seconds = if (duration == "30 s") 30 else duration.substringBefore(" ").toInt() * 60
+                val diagnostic = ChainDiagnostic()
+                fun refreshDiagnostic() {
+                    diagnosticText = buildString {
+                        appendLine("Modelo: " + (nanoStatus?.model ?: "desconocido"))
+                        appendLine("Teléfono: " + Build.MANUFACTURER + " " + Build.MODEL)
+                        appendLine("Android: " + Build.VERSION.RELEASE)
+                        appendLine("Clipoteca: " + BuildConfig.VERSION_NAME + " (" + BuildConfig.VERSION_CODE + ")")
+                        appendLine("Tema: " + topic.replace(Regex("\\s+"), " ").take(80))
+                        appendLine("Segundos pedidos: $seconds")
+                        appendLine("Escenas pedidas: " + GenerativeScript.count(seconds))
+                        appendLine("Escenas logradas: " + diagnostic.achieved)
+                        appendLine("Llamadas: " + diagnostic.calls + " | Tiempo: " + diagnostic.elapsedMs + " ms")
+                        diagnostic.warning?.let { appendLine(it) }
+                        diagnostic.entries.forEach { appendLine(it.toString()) }
                     }
                 }
-            }) { Text(if (replacing) "Crear y reemplazar" else "Crear") }
+                try {
+                    if (short) {
+                        message = "Preparando Gemini Nano"
+                        NanoEngine.warmup()
+                    }
+                    val script = GenerativeScript.create(motor, topic, seconds, format, diagnostic,
+                        { current, total, label ->
+                            step = current
+                            steps = total
+                            message = "Paso $current de $total: $label"
+                        }) { from, to, total ->
+                        message = "Escenas $from a $to de $total"
+                    }
+                    if (short) refreshDiagnostic()
+                    accept(script, engine)
+                    val warning = diagnostic.warning
+                    if (warning != null) {
+                        partial = true
+                        message = warning
+                    } else {
+                        // Keep the local diagnostic available after a successful run.
+                        if (short) {
+                            partial = true
+                            message = "Guion creado"
+                        } else dismiss()
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: IllegalArgumentException) {
+                    message = e.message ?: "No se pudo generar el guion"
+                } catch (e: Exception) {
+                    message = e.message ?: "No se pudo generar el guion"
+                } finally {
+                    if (short) refreshDiagnostic()
+                    generating = false
+                    job = null
+                }
+            }
+        }) { Text(if (replacing) "Crear y reemplazar" else "Crear") }
     }
 }

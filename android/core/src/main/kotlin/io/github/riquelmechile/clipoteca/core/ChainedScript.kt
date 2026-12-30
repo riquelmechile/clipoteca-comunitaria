@@ -1,0 +1,362 @@
+package io.github.riquelmechile.clipoteca.core
+
+import kotlin.coroutines.cancellation.CancellationException
+
+data class GenerationOptions(
+    val maxOutputTokens: Int = 256,
+    val temperature: Float = 0.4f,
+    val timeoutMs: Long = 60000L,
+)
+
+data class GenerationResponse(val text: String, val finishReason: String? = null)
+class GenerationBusy(message: String, cause: Throwable? = null) : IllegalArgumentException(message, cause)
+
+data class ChainEntry(
+    val step: String, val scene: Int, val attempt: Int, val elapsedMs: Long,
+    val inputChars: Int, val outputChars: Int, val finishReason: String?,
+    val result: String, val raw: String,
+) {
+    override fun toString(): String = "$step | escena $scene | intento $attempt | $elapsedMs ms | " +
+        "entrada $inputChars | salida $outputChars | fin " + (finishReason ?: "-") + " | $result | $raw"
+}
+
+class ChainDiagnostic(private val changed: () -> Unit = {}) {
+    private val log = mutableListOf<ChainEntry>()
+    val entries: List<ChainEntry> get() = log.toList()
+    var calls = 0
+        private set
+    var achieved = 0
+        internal set
+    var warning: String? = null
+        internal set
+    private var started = System.nanoTime()
+    private var ended: Long? = null
+    val elapsedMs: Long get() = ((ended ?: System.nanoTime()) - started) / 1_000_000
+
+    internal fun start() {
+        log.clear()
+        calls = 0
+        achieved = 0
+        warning = null
+        started = System.nanoTime()
+        ended = null
+        changed()
+    }
+
+    internal fun finish() {
+        ended = System.nanoTime()
+        changed()
+    }
+
+    internal fun add(entry: ChainEntry) {
+        calls++
+        log += entry
+        if (log.size > 120) log.removeAt(0)
+        changed()
+    }
+}
+
+object ChainedScript {
+    const val SYSTEM = "Eres guionista de videos cortos. Escribes en español neutro. " +
+        "Respondes solo con lo pedido, sin explicaciones, sin comillas y sin formato."
+
+    private const val OUTLINE = """
+## Tarea
+{task}
+
+## Reglas
+- Exactamente {n} líneas, una idea por línea.
+- Cada idea tiene de 3 a 6 palabras.
+- Sin numeración, sin guiones y sin punto final.
+
+## Ejemplo
+Tema: el café
+Origen del café en Etiopía
+Los primeros cafetales árabes
+Llegada del café a Europa
+El café en la vida diaria
+
+## Ya cubierto
+<ya_cubierto>
+{covered}
+</ya_cubierto>
+
+## Tema
+<tema>
+{topic}
+</tema>
+"""
+    private const val NARRATION = """
+## Tarea
+Escribe lo que dice el narrador en una escena de un video.
+
+## Reglas
+- Una sola oración de 14 a 24 palabras.
+- Un dato concreto sobre la idea de la escena, sin saludar y sin repetir la narración anterior.
+- Sin comillas, sin emojis y sin título.
+
+## Ejemplo
+Idea: Llegada del café a Europa
+En el siglo diecisiete los comerciantes venecianos llevaron el café a Europa y pronto abrieron las primeras cafeterías.
+
+## Tema
+<tema>
+{topic}
+</tema>
+
+## Narración anterior
+<anterior>
+{previous}
+</anterior>
+
+## Idea de esta escena
+<idea>
+{idea}
+</idea>
+"""
+    private const val IMAGES = """
+## Tarea
+Elige qué se ve en pantalla mientras el narrador dice la frase.
+
+## Reglas
+- Responde con dos líneas: la primera empieza con es: y la segunda con en:
+- En cada línea, 2 cosas concretas que se puedan filmar, de una o dos palabras, separadas por coma.
+- La línea en: son las mismas cosas en inglés.
+
+## Ejemplo
+Frase: El puerto recibe barcos de carga cada mañana.
+es: puerto, barcos
+en: harbor, ships
+
+## Frase
+<frase>
+{say}
+</frase>
+"""
+    private const val CONDENSE = """
+## Tarea
+Resume el tema en una frase de hasta 25 palabras. Conserva nombres propios y fechas.
+
+## Tema
+<tema>
+{topic}
+</tema>
+"""
+    private val examples = setOf(
+        "origen del café en etiopía", "los primeros cafetales árabes",
+        "llegada del café a europa", "el café en la vida diaria", "el café",
+    )
+    private val narrationExample = "En el siglo diecisiete los comerciantes venecianos llevaron el café " +
+        "a Europa y pronto abrieron las primeras cafeterías."
+    private val stopWords = setOf(
+        "el", "la", "los", "las", "un", "una", "unos", "unas", "de", "del", "a", "al", "en", "por",
+        "para", "con", "sin", "y", "e", "o", "u", "que", "se", "su", "sus", "es", "como", "sobre",
+    )
+    private fun words(value: String) = value.split(Regex("\\s+")).filter { it.isNotBlank() }
+
+    fun cleanLines(raw: String): List<String> = raw.lineSequence()
+        .filterNot { it.trim().startsWith("\u0060\u0060\u0060") || it.trim().startsWith("~~~") }
+        .map { line ->
+            line.replace(Regex("[\"'«»“”‘’„‟‹›*]"), "").trim()
+                .replace(Regex("^(?:(?:\\d+[.)]|[-•–—])\\s*)+"), "")
+                .replace(Regex("^(?:narración|narracion|idea|respuesta|tema|frase|descripción)\\s*:\\s*",
+                    RegexOption.IGNORE_CASE), "")
+                .replace(Regex("\\s+"), " ").trim()
+        }.filter { it.isNotEmpty() }.toList()
+
+    fun cleanDescription(raw: String): String =
+        words(cleanLines(raw).joinToString(" ")).take(30).joinToString(" ")
+
+    private fun normalize(value: String) = value.trim().trimEnd('.', '!', '?').lowercase()
+    private fun fill(template: String, vararg data: Pair<String, String>): String {
+        val values = data.toMap()
+        return Regex("\\{(\\w+)}").replace(template.trim()) { values[it.groupValues[1]].orEmpty() }
+    }
+
+    private fun narration(raw: String, previous: String): String? {
+        var value = cleanLines(raw).joinToString(" ")
+        if (words(value).size > 28) {
+            val end = value.indices.lastOrNull { value[it] == '.' && words(value.take(it + 1)).size <= 28 }
+            if (end != null) value = value.take(end + 1)
+        }
+        return value.takeIf {
+            words(it).size in 8..32 && it.length <= 400 &&
+                normalize(it) != normalize(previous) && normalize(it) != normalize(narrationExample)
+        }
+    }
+
+    private fun terms(raw: String, language: String): List<String> =
+        cleanLines(raw).filter { it.substringBefore(':').trim().equals(language, true) }
+            .flatMap { it.substringAfter(':').split(',') }.map { it.trim() }
+            .filter { it.length in 1..40 && words(it).size in 1..3 && it.matches(Regex("[\\p{L}\\p{M} ]+")) }
+            .distinctBy { it.lowercase() }.take(3)
+
+    private fun fallback(idea: String): List<String> {
+        val all = Regex("[\\p{L}\\p{M}]+").findAll(idea).map { it.value }.toList()
+        return all.filterNot { it.lowercase() in stopWords }.distinctBy { it.lowercase() }
+            .sortedByDescending { it.length }.take(2).ifEmpty { all.take(2) }
+            .ifEmpty { listOf("tema") }.map { it.take(40) }
+    }
+
+    suspend fun create(
+        motor: MotorGuionGenerativo, original: String, seconds: Int, aspect: String,
+        diagnostic: ChainDiagnostic, progress: (Int, Int, String) -> Unit,
+    ): Script {
+        diagnostic.start()
+        val target = GenerativeScript.count(seconds)
+        val groups = (target + 7) / 8
+        val total = groups + 2 * target + if (original.length > 200) 1 else 0
+        var step = 0
+        var topic = original
+        val ideas = mutableListOf<String>()
+        val scenes = mutableListOf<Scene>()
+        var currentScene = 0
+
+        fun next(label: String) {
+            step++
+            progress(step, total, label)
+        }
+
+        suspend fun <T> call(
+            label: String, scene: Int, attempt: Int, prompt: String, tokens: Int, temperature: Float,
+            validate: (String) -> Pair<T, String>,
+        ): T {
+            var busyRetry = false
+            while (true) {
+                val options = GenerationOptions(tokens, temperature, if (diagnostic.calls == 0) 60000 else 30000)
+                val start = System.nanoTime()
+                val number = (attempt - 1) * 2 + if (busyRetry) 2 else 1
+                var response: GenerationResponse? = null
+                fun record(result: String) {
+                    val raw = response?.text.orEmpty()
+                    diagnostic.add(ChainEntry(
+                        label, scene, number, (System.nanoTime() - start) / 1_000_000,
+                        SYSTEM.length + prompt.length, raw.length, response?.finishReason,
+                        result, raw.replace(Regex("\\s+"), " ").take(160),
+                    ))
+                }
+                try {
+                    response = motor.generate(SYSTEM, prompt, options)
+                    val (value, result) = validate(response.text)
+                    record(result)
+                    return value
+                } catch (e: CancellationException) {
+                    record("excepción: " + e.javaClass.simpleName + ": " + e.message.orEmpty())
+                    throw e
+                } catch (e: Exception) {
+                    record("excepción: " + e.javaClass.simpleName + ": " + e.message.orEmpty())
+                    if (e !is GenerationBusy || busyRetry) throw e
+                    busyRetry = true
+                    motor.waitAfterBusy()
+                }
+            }
+        }
+
+        fun result(): Script = Script(
+            original.take(120), aspect, AppVideo.position(scenes),
+        ).validateApp()
+
+        try {
+            if (original.length > 200) {
+                next("condensar tema")
+                topic = try {
+                    call("condensar", 0, 1, fill(CONDENSE, "topic" to original), 64, 0.2f) { raw ->
+                        val value = cleanLines(raw).joinToString(" ").takeIf { words(it).size in 1..25 }
+                        value to if (value != null) "aceptada" else "rechazada: resumen inválido"
+                    } ?: original.take(200)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    original.take(200)
+                }
+            }
+            repeat(groups) { group ->
+                next("temario " + (group + 1))
+                val goal = minOf(target, (group + 1) * 8)
+                for (attempt in 1..2) {
+                    val missing = goal - ideas.size
+                    if (missing <= 0) break
+                    val first = ideas.isEmpty()
+                    val task = if (first) {
+                        "Divide el tema en $missing ideas para las escenas de un video, en orden. " +
+                            "La primera presenta el tema."
+                    } else {
+                        "Agrega $missing ideas nuevas para las escenas de un video, " +
+                            "que sigan a las ya cubiertas sin repetirlas."
+                    } + if (group == groups - 1) " La última lo cierra." else ""
+                    val prompt = fill(
+                        OUTLINE, "task" to task, "n" to missing.toString(),
+                        "covered" to ideas.joinToString("\n").ifEmpty { "nada" }, "topic" to topic,
+                    )
+                    val added = call("temario", 0, attempt, prompt, 160, 0.6f) { raw ->
+                        val valid = cleanLines(raw).map { it.trimEnd('.') }
+                            .filter { words(it).size in 2..8 && it.length <= 60 && normalize(it) !in examples }
+                            .distinctBy { normalize(it) }
+                            .filter { line -> ideas.none { normalize(it) == normalize(line) } }.take(missing)
+                        valid to if (valid.size == missing) "aceptada"
+                        else "rechazada parcialmente: " + valid.size + " de $missing ideas"
+                    }
+                    ideas += added
+                }
+            }
+            require(ideas.size >= 3) {
+                "Gemini Nano no logró dividir el tema; prueba con un tema más concreto"
+            }
+            var previous = ""
+            for ((index, idea) in ideas.withIndex()) {
+                currentScene = index + 1
+                next("narración de la escena $currentScene")
+                var say: String? = null
+                for (attempt in 1..2) {
+                    say = call("narración", currentScene, attempt, fill(
+                        NARRATION, "topic" to topic, "idea" to idea,
+                        "previous" to previous.ifEmpty { "ninguna: esta escena abre el video" },
+                    ), 96, 0.6f) { raw ->
+                        val valid = narration(raw, previous)
+                        valid to if (valid != null) "aceptada" else "rechazada: narración inválida o repetida"
+                    }
+                    if (say != null) break
+                }
+                next("imágenes de la escena $currentScene")
+                val spoken = say ?: continue
+                var es = emptyList<String>()
+                var en = emptyList<String>()
+                for (attempt in 1..2) {
+                    val complete = call("imágenes", currentScene, attempt,
+                        fill(IMAGES, "say" to spoken), 48, 0.2f) { raw ->
+                        val spanish = terms(raw, "es")
+                        val english = terms(raw, "en")
+                        if (spanish.isNotEmpty()) es = spanish
+                        if (english.isNotEmpty()) en = english
+                        val valid = spanish.isNotEmpty() && english.isNotEmpty()
+                        valid to if (valid) "aceptada" else "rechazada: faltan términos en un idioma"
+                    }
+                    if (complete) break
+                    if (attempt == 2) es = fallback(idea)
+                }
+                if (es.isEmpty()) es = fallback(idea)
+                if (en.isEmpty()) en = es
+                scenes += Scene("ia-" + (scenes.size + 1), "fact", idea, spoken,
+                    query = Query(es, en), prompt = idea)
+                previous = spoken
+                diagnostic.achieved = scenes.size
+            }
+            require(scenes.isNotEmpty()) { "Gemini Nano no logró generar narraciones válidas" }
+            if (scenes.size < target) {
+                diagnostic.warning = "Gemini Nano completó " + scenes.size + " de $target escenas. " +
+                    "Puedes agregar más a mano o crear de nuevo."
+            }
+            return result()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (scenes.size < 3) throw e
+            diagnostic.warning = "Gemini Nano se detuvo en la escena $currentScene de $target: " +
+                (e.message ?: e.javaClass.simpleName) + ". Quedaron " + scenes.size +
+                " escenas; puedes agregar más a mano o crear de nuevo."
+            return result()
+        } finally {
+            diagnostic.finish()
+        }
+    }
+}
