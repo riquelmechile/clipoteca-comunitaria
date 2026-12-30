@@ -429,8 +429,8 @@ internal fun GenerateDialog(
             if (replacing && !partial) Text("Al generar correctamente se reemplazará el guion actual.")
             OutlinedTextField(topic, { topic = it.take(1000) }, label = { Text("Tema") },
                 enabled = !running && !partial)
-            Choice("Duración", if (short) nanoDurations else nanoDurations + listOf("10 min", "15 min", "30 min"),
-                duration, !running && !partial) { duration = it }
+            val durations = if (short) nanoDurations else nanoDurations + listOf("10 min", "15 min", "30 min")
+            Choice("Duración", durations, duration, !running && !partial) { duration = it }
             Choice("Formato", VideoFormat.entries.map { it.aspect }, format, !running && !partial) { format = it }
             Choice("Motor", ScriptEngine.entries.filter {
                 it != ScriptEngine.MANUAL && (it != ScriptEngine.NANO || nanoStatus?.selectable == true)

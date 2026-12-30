@@ -158,7 +158,7 @@ Resume el tema en una frase de hasta 25 palabras. Conserva nombres propios y fec
         .filterNot { it.trim().startsWith("\u0060\u0060\u0060") || it.trim().startsWith("~~~") }
         .map { line ->
             line.replace(Regex("[\"'«»“”‘’„‟‹›*]"), "").trim()
-                .replace(Regex("^(?:(?:\\d+[.)]|[-•–—])\\s*)+"), "")
+                .replace(Regex("^(?:(?:\\d+[.)]|[\\-•–—])\\s*)+"), "")
                 .replace(Regex("^(?:narración|narracion|idea|respuesta|tema|frase|descripción)\\s*:\\s*",
                     RegexOption.IGNORE_CASE), "")
                 .replace(Regex("\\s+"), " ").trim()
@@ -170,7 +170,8 @@ Resume el tema en una frase de hasta 25 palabras. Conserva nombres propios y fec
     private fun normalize(value: String) = value.trim().trimEnd('.', '!', '?').lowercase()
     private fun fill(template: String, vararg data: Pair<String, String>): String {
         val values = data.toMap()
-        return Regex("\\{(\\w+)}").replace(template.trim()) { values[it.groupValues[1]].orEmpty() }
+        // Android's regex engine rejects an unescaped closing brace that the desktop JVM accepts.
+        return Regex("\\{(\\w+)\\}").replace(template.trim()) { values[it.groupValues[1]].orEmpty() }
     }
 
     private fun narration(raw: String, previous: String): String? {
@@ -274,7 +275,7 @@ Resume el tema en una frase de hasta 25 palabras. Conserva nombres propios y fec
                 next("temario " + (group + 1))
                 val goal = minOf(target, (group + 1) * 8)
                 for (attempt in 1..2) {
-                    val missing = goal - ideas.size
+                    val missing = minOf(8, goal - ideas.size)
                     if (missing <= 0) break
                     val first = ideas.isEmpty()
                     val task = if (first) {

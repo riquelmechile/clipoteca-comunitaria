@@ -172,7 +172,14 @@ internal object NanoEngine : MotorGuionGenerativo {
                         client.generateContent(request)
                     }
                     val candidate = response.candidates.firstOrNull()
-                    GenerationResponse(candidate?.text.orEmpty(), candidate?.finishReason?.toString())
+                    val reason = when (val code = candidate?.finishReason) {
+                        null -> null
+                        0 -> "STOP"
+                        1 -> "MAX_TOKENS"
+                        -100 -> "OTHER"
+                        else -> code.toString()
+                    }
+                    GenerationResponse(candidate?.text.orEmpty(), reason)
                 }
             } ?: throw IllegalArgumentException(
                 "Gemini Nano superó los " + options.timeoutMs / 1000 + " segundos de espera"
