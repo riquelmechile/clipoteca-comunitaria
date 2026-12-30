@@ -7,10 +7,12 @@ on:
     paths-ignore:
       - "android/**"
       - "docs/android/**"
+      - ".github/workflows/android.yml"
   pull_request:
     paths-ignore:
       - "android/**"
       - "docs/android/**"
+      - ".github/workflows/android.yml"
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
