@@ -57,7 +57,7 @@ import kotlinx.serialization.json.Json
 }
 data class Capabilities(val necesitaRed: Boolean, val entregaTiemposPorPalabra: Boolean, val tieneCosto: Boolean)
 interface MotorGuion { val capabilities: Capabilities; fun script(): Script }
-data class Pcm(val samples: FloatArray, val rate: Int) { init { require(rate > 0) }; val seconds get() = samples.size.toDouble() / rate }
+data class Pcm(val samples: FloatArray, val rate: Int, val words: List<Word> = emptyList()) { init { require(rate > 0) }; val seconds get() = samples.size.toDouble() / rate }
 interface MotorVoz {
     val capabilities: Capabilities
     val label: String

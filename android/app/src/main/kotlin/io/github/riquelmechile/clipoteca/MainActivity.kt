@@ -65,7 +65,10 @@ private fun App(){
     var tab by remember { mutableStateOf("Guion") }
     var notice by remember { mutableStateOf(RenderStore.draftError) }
     var paste by remember { mutableStateOf<String?>(null) }
-    val draft = Request(inputs, settings = settings)
+    val engines = remember { EngineSettings(context) }
+    var voiceEngine by remember { mutableStateOf(engines.voiceDefault()) }
+    var generate by remember { mutableStateOf(false) }
+    val draft = Request(inputs, settings = settings, voiceEngine = voiceEngine.name)
     val estimated = AppVideo.estimate(draft.rawScript())
     fun saveInputs(next: List<Input>) {
         RenderStore.inputs.value = next
@@ -95,7 +98,9 @@ private fun App(){
         }
     }
     fun chooseVoice(request: Request) {
-        if (VoiceModel(context).ready()) launch(request) else consent = request
+        if ((!request.benchmark && request.voiceEngine == "ELEVEN") || VoiceModel(context).ready()) {
+            launch(request)
+        } else consent = request
     }
     LaunchedEffect(state.running, state.movie, state.benchmark) {
         if (state.running) tab = "Render"
@@ -115,11 +120,14 @@ private fun App(){
             update.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             if (update.installing) Text("La app se cerrará sola. Te avisaremos cuando esté lista.")
         }
-        PrimaryScrollableTabRow(selectedTabIndex=listOf("Guion","Render","Resultado","Acerca de").indexOf(tab), edgePadding = 0.dp){
-            for(name in listOf("Guion","Render","Resultado","Acerca de"))Tab(selected=tab==name,onClick={tab=name},text={Text(name)})
+        PrimaryScrollableTabRow(selectedTabIndex=listOf("Guion","Motores","Render","Resultado","Acerca de").indexOf(tab), edgePadding = 0.dp){
+            for(name in listOf("Guion","Motores","Render","Resultado","Acerca de"))Tab(selected=tab==name,onClick={tab=name},text={Text(name)})
         }
         Spacer(Modifier.height(12.dp))
         when(tab){
+            "Motores" -> Box(Modifier.weight(1f)) {
+                EnginesPanel(engines, canRender) { voiceEngine = engines.voiceDefault() }
+            }
             "Guion" -> BoxWithConstraints(Modifier.weight(1f)) {
                 val columns = if (maxWidth >= 1080.dp) 3 else if (maxWidth >= 720.dp) 2 else 1
                 LazyVerticalGrid(
@@ -135,17 +143,25 @@ private fun App(){
                             Choice("Formato", VideoFormat.entries.map { it.aspect }, settings.aspect, canRender) {
                                 saveSettings(settings.copy(aspect = it))
                             }
-                            Choice("Voz", listOf("M1","M2","M3","M4","M5","F1","F2","F3","F4","F5"),
+                            Choice("Motor de voz", VoiceEngine.entries.map { it.label },
+                                voiceEngine.label, canRender) { label ->
+                                voiceEngine = VoiceEngine.entries.first { it.label == label }
+                            }
+                            if (voiceEngine == VoiceEngine.ELEVEN) Text("Voz y modelo configurados en Motores.")
+                            if (voiceEngine == VoiceEngine.LOCAL) Choice("Voz", listOf("M1","M2","M3","M4","M5","F1","F2","F3","F4","F5"),
                                 settings.voice.voice, canRender) {
                                 saveSettings(settings.copy(voice = settings.voice.copy(voice = it)))
                             }
-                            Text("Velocidad: " + String.format(Locale.ROOT, "%.1f", settings.voice.speed))
-                            Slider(settings.voice.speed.toFloat(), {
+                            if (voiceEngine == VoiceEngine.LOCAL) Text("Velocidad: " + String.format(Locale.ROOT, "%.1f", settings.voice.speed))
+                            if (voiceEngine == VoiceEngine.LOCAL) Slider(settings.voice.speed.toFloat(), {
                                 saveSettings(settings.copy(voice = settings.voice.copy(speed = it.toDouble().coerceIn(0.8, 1.5))))
                             }, valueRange = 0.8f..1.5f, steps = 6, enabled = canRender)
                             Text("Duración estimada: ${format(estimated.sum())} s · ${inputs.size} escenas")
                             if (estimated.sum() > AppVideo.MAX_SECONDS) {
                                 Text("Supera 5 minutos. Acorta el guion.", color = MaterialTheme.colorScheme.error)
+                            }
+                            OutlinedButton(enabled = canRender, onClick = { generate = true }) {
+                                Text("Crear con IA")
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 OutlinedButton(enabled = canRender, onClick = { paste = "" }) { Text("Pegar guion") }
@@ -231,7 +247,8 @@ private fun App(){
                     if (m.thermalStages.values.any { it >= PowerManager.THERMAL_STATUS_SEVERE }) {
                         Text("Temperatura severa durante el render", color = MaterialTheme.colorScheme.error)
                     }
-                    Text("Motor: "+m.voice)
+                    Text("Motor de guion: " + m.scriptEngine)
+                    Text("Motor de voz: " + m.voice)
                     Text("LUFS: "+(m.lufs?.let{format(it)}?:"N/D (silencio)")+" · dBTP: "+(m.peakDb?.let{format(it)}?:"N/D"))
                     m.seconds.forEach{(label,value)->
                         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Text(label);Text(format(value)+" s")}
@@ -250,11 +267,18 @@ private fun App(){
                 Text(
                     "Los medios personales permanecen en el teléfono. La descarga inicial del modelo y la " +
                         "búsqueda y descarga de la biblioteca usan internet. La app consulta a GitHub si hay " +
-                        "una versión nueva y la descarga de allí. No se aportan clips ni se envían guiones " +
-                        "completos. Sin analítica."
+                        "una versión nueva y la descarga de allí. Sin analítica. Los motores de nube envían " +
+                        "el tema o narración al proveedor elegido con tu clave. Nano y Sin IA no envían el tema " +
+                        "a un proveedor de guion; Supertonic sintetiza localmente."
                 )
             }
         }
+    }
+    if (generate) GenerateDialog(engines, settings.aspect, inputs.isNotEmpty(), { generate = false }) { script, motor ->
+        RenderStore.importScript(script)
+        RenderStore.settings.value = RenderStore.settings.value.copy(scriptEngine = motor.label)
+        RenderStore.save(context)
+        generate = false
     }
     paste?.let { value ->
         AlertDialog(
@@ -364,7 +388,7 @@ private fun mediaReadable(context: Context, uri: Uri?): Boolean = uri != null &&
 }.getOrDefault(false)
 
 @Composable
-private fun Choice(label:String,values:List<String>,value:String,enabled:Boolean,onSelect:(String)->Unit){
+internal fun Choice(label:String,values:List<String>,value:String,enabled:Boolean,onSelect:(String)->Unit){
     var open by remember{mutableStateOf(false)}
     Box{
         OutlinedButton(enabled=enabled,onClick={open=true}){Text(label+": "+value)}
@@ -439,6 +463,7 @@ private fun share(context: Context, m: Measurement) {
         put("reused_scenes", m.reusedScenes)
         put("thermal_stages", buildJsonObject { m.thermalStages.forEach { (key, value) -> put(key, value) } })
         put("voice", m.voice)
+        put("script_engine", m.scriptEngine)
         put("lufs", m.lufs?.let { JsonPrimitive(it) } ?: JsonNull)
         put("peak_db", m.peakDb?.let { JsonPrimitive(it) } ?: JsonNull)
         put("voice_timings", voiceRows(m.voiceTimings))

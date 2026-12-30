@@ -1,0 +1,104 @@
+package io.github.riquelmechile.clipoteca.core
+
+import kotlinx.serialization.json.*
+import kotlin.math.roundToInt
+
+interface MotorGuionGenerativo {
+    val capabilities: Capabilities
+    suspend fun generate(system: String, prompt: String): String
+}
+
+object GenerativeScript {
+    const val SYSTEM = "Devuelve JSON con scenes: arreglo de objetos title, say, es, en. " +
+        "Título de 2 a 5 palabras, narración en español neutro de 12 a 28 palabras, sin emojis ni marcas. " +
+        "es y en: 1 a 3 sustantivos concretos visuales de una sola palabra cada uno, en su idioma."
+
+    fun count(seconds: Int): Int = (seconds / 7.0).roundToInt().coerceIn(3, 80)
+
+    private fun words(text: String) = text.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
+
+    fun parse(text: String): List<Scene> {
+        val first = text.indexOf('[')
+        val last = text.lastIndexOf(']')
+        if (first < 0 || last <= first) return emptyList()
+        val array = runCatching { Json.parseToJsonElement(text.substring(first, last + 1)).jsonArray }
+            .getOrNull() ?: return emptyList()
+        return array.mapNotNull { item ->
+            runCatching {
+                val obj = item.jsonObject
+                fun string(key: String): String {
+                    val value = obj.getValue(key).jsonPrimitive
+                    require(value.isString)
+                    return value.content
+                }
+                fun terms(key: String): List<String> = obj.getValue(key).jsonArray.mapNotNull {
+                    val value = it as? JsonPrimitive
+                    value?.takeIf { v -> v.isString }?.content?.trim()
+                        ?.takeIf { v -> v.length in 1..80 && v.matches(Regex("[\\p{L}\\p{M}]+")) }
+                }.distinct().take(3)
+                val title = words(string("title")).take(5).joinToString(" ").take(60).trim()
+                val say = words(string("say")).take(28).joinToString(" ").take(400).trim()
+                val es = terms("es")
+                val en = terms("en")
+                require(words(title).size >= 2 && words(say).size >= 12 && es.isNotEmpty() && en.isNotEmpty())
+                Scene("pending", "fact", title, say, query = Query(es, en), prompt = title)
+            }.getOrNull()
+        }
+    }
+
+    suspend fun create(
+        motor: MotorGuionGenerativo,
+        topic: String,
+        seconds: Int,
+        aspect: String,
+        progress: (Int, Int, Int) -> Unit,
+    ): Script {
+        require(topic.isNotBlank() && topic.length <= 1000) { "Escribe un tema de hasta 1000 caracteres" }
+        val total = count(seconds)
+        val scenes = mutableListOf<Scene>()
+        while (scenes.size < total) {
+            val size = minOf(6, total - scenes.size)
+            progress(scenes.size + 1, scenes.size + size, total)
+            val prompt = "Tema: " + topic + "\nIdioma: español. Escenas " + (scenes.size + 1) +
+                " a " + (scenes.size + size) + " de " + total +
+                ". No repitas títulos: " + scenes.joinToString(", ") { it.title } +
+                ". Genera exactamente " + size + " escenas."
+            fun fresh(response: String) = parse(response).distinctBy { it.title.lowercase() }
+                .filter { scene -> scenes.none { it.title.equals(scene.title, ignoreCase = true) } }.take(size)
+            var batch = fresh(motor.generate(SYSTEM, prompt))
+            if (batch.isEmpty()) batch = fresh(motor.generate(SYSTEM, prompt))
+            require(batch.isNotEmpty()) { "Respuesta vacía o inválida; vuelve a intentar" }
+            scenes += batch.mapIndexed { i, scene -> scene.copy(id = "ia-" + (scenes.size + i + 1)) }
+        }
+        return Script(topic.take(120), aspect, AppVideo.position(scenes)).validateApp()
+    }
+}
+
+object CharacterAlignment {
+    fun words(characters: List<String>, starts: List<Double>, ends: List<Double>): List<Word> {
+        require(characters.size == starts.size && starts.size == ends.size) { "Tiempos de voz inválidos" }
+        val result = mutableListOf<Word>()
+        val word = StringBuilder()
+        var start = 0.0
+        var end = 0.0
+        fun flush() {
+            if (word.isNotEmpty()) {
+                result += Word(word.toString(), start, end)
+                word.clear()
+            }
+        }
+        characters.forEachIndexed { i, character ->
+            require(starts[i].isFinite() && ends[i].isFinite() && starts[i] >= 0 && ends[i] >= starts[i])
+            if (character.isBlank()) {
+                flush()
+            } else {
+                if (word.isEmpty()) start = starts[i]
+                word.append(character)
+                end = ends[i]
+            }
+        }
+        flush()
+        return result
+    }
+}
+

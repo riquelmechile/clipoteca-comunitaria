@@ -15,7 +15,8 @@ data class DraftSettings(
     val title: String = "Paisajes de Chile",
     val aspect: String = "9:16",
     val music: Music = Music(),
-    val voice: Voice = Voice()
+    val voice: Voice = Voice(),
+    val scriptEngine: String = "Sin IA"
 )
 data class Input(val scene: Scene, val source: Source=Source.BIBLIOTECA, val uri:Uri?=null,
                  val start:String="0", val motion:String="auto", val framing:String="cover", val search:String="")
@@ -23,7 +24,8 @@ data class Request(
     val inputs: List<Input>,
     val allowSilence: Boolean = false,
     val benchmark: Boolean = false,
-    val settings: DraftSettings = DraftSettings()
+    val settings: DraftSettings = DraftSettings(),
+    val voiceEngine: String = "LOCAL"
 ) {
     fun rawScript(): Script = Script(
         settings.title, settings.aspect, AppVideo.position(inputs.map { it.scene }),
@@ -48,7 +50,8 @@ data class Measurement(val seconds:Map<String,Double>,val model:String,val andro
                        val thermalStart:Int?,val thermalEnd:Int?,val bytes:Long,val voice:String,
                        val lufs: Double?, val peakDb: Double?, val voiceTimings: List<VoiceTiming> = emptyList(),
                        val aspect: String = "9:16", val sceneCount: Int = 0, val duration: Double = 0.0,
-                       val reusedScenes: Int = 0, val thermalStages: Map<String, Int> = emptyMap())
+                       val reusedScenes: Int = 0, val thermalStages: Map<String, Int> = emptyMap(),
+                       val scriptEngine: String = "Sin IA")
 data class RenderState(val stage:String="", val running:Boolean=false,val progress:Float=0f,
                        val error:String?=null,val movie:Uri?=null,val measurement: Measurement? = null, val benchmark: VoiceBenchmark? = null)
 object RenderStore {
@@ -68,7 +71,10 @@ object RenderStore {
             val script = Json.decodeFromJsonElement(Script.serializer(), root.getValue("script"))
             val local = root.getValue("local").jsonArray
             require(script.scenes.size in 1..AppVideo.MAX_SCENES && local.size == script.scenes.size)
-            settings.value = DraftSettings(script.title, script.aspect, script.music, script.voice)
+            settings.value = DraftSettings(script.title, script.aspect, script.music, script.voice,
+                root["script_engine"]?.jsonPrimitive?.contentOrNull?.takeIf { value ->
+                    ScriptEngine.entries.any { it.label == value }
+                } ?: "Sin IA")
             inputs.value = script.scenes.mapIndexed { i, scene ->
                 val data = local[i].jsonObject
                 val source = Source.valueOf(data.getValue("source").jsonPrimitive.content)
@@ -87,6 +93,7 @@ object RenderStore {
         val request = Request(inputs.value, settings = settings.value)
         val data = buildJsonObject {
             put("script", Json.encodeToJsonElement(Script.serializer(), request.rawScript()))
+            put("script_engine", settings.value.scriptEngine)
             putJsonArray("local") {
                 request.inputs.forEach { input ->
                     add(buildJsonObject {

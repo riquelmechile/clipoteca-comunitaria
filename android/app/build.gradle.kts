@@ -111,6 +111,7 @@ dependencies {
     implementation("org.apache.commons:commons-compress:1.28.0")
     implementation(libs.serialization)
     implementation(libs.coroutines)
+    implementation("com.google.mlkit:genai-prompt:1.0.0")
     implementation(platform(libs.compose.bom))
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.foundation:foundation")

@@ -74,7 +74,7 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
             require(estimated <= AppVideo.MAX_SECONDS) { "Duración estimada superior a 5 minutos" }
             fun space(seconds: Double) {
                 require(StatFs(dir.path).availableBytes >=
-                    AppVideo.requiredBytes(seconds, format, !model.ready() && !req.allowSilence)) {
+                    AppVideo.requiredBytes(seconds, format, !model.ready() && !req.allowSilence && req.voiceEngine != "ELEVEN")) {
                     "Espacio insuficiente para preparar y guardar el video"
                 }
             }
@@ -93,7 +93,9 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
                 }
             }
             val loadStart = clock.begin()
-            val voice: MotorVoz = if (req.allowSilence && !model.ready()) {
+            val voice: MotorVoz = if (req.voiceEngine == "ELEVEN") {
+                ElevenVoice(EngineSettings(context))
+            } else if (req.allowSilence && !model.ready()) {
                 SilenceVoice()
             } else {
                 val paths = model.ensure { label, fraction -> progress(label, 0.02f + fraction * 0.13f) }
@@ -103,7 +105,9 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
             end("carga_modelo_voz", loadStart)
             val voiceLabel = voice.label
             val voiceStart = clock.begin()
-            data class Line(val file: File, val rate: Int, val count: Int, val seconds: Double)
+            data class Line(
+                val file: File, val rate: Int, val count: Int, val seconds: Double, val words: List<Word>
+            )
             val lines = try {
                 withContext(Dispatchers.Default) {
                     script.scenes.mapIndexed { i, scene ->
@@ -114,7 +118,7 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
                         val pcm = voice.synthesize(scene.say, script.language, script.voice.voice,
                             script.voice.speed, 8, 2)
                         val elapsed = (System.nanoTime() - begin) / 1e9
-                        if (voice is SupertonicVoice) {
+                        if (voice is SupertonicVoice || voice is ElevenVoice) {
                             timings += VoiceTiming(scene.id, elapsed, pcm.seconds, elapsed / pcm.seconds, 8, 2)
                         }
                         val file = File(dir, "line-$i.pcm")
@@ -124,14 +128,19 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
                                 out.writeFloat(sample)
                             }
                         }
-                        Line(file, pcm.rate, pcm.samples.size, pcm.seconds)
+                        Line(file, pcm.rate, pcm.samples.size, pcm.seconds, pcm.words)
                     }
                 }
             } finally {
                 withContext(NonCancellable + Dispatchers.Default) { (voice as? SupertonicVoice)?.close() }
             }
             end("voz", voiceStart)
-            val cuts = Timeline.buildApp(script, lines.map { it.seconds })
+            val cuts = Timeline.buildApp(script, lines.map { it.seconds }).mapIndexed { i, cut ->
+                val real = lines[i].words
+                if (real.isEmpty()) cut else cut.copy(words = real.map {
+                    it.copy(start = it.start + 0.3, end = it.end + 0.3)
+                })
+            }
             val total = cuts.sumOf { it.length }
             space(total)
             val rate = 48000
@@ -290,7 +299,7 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
             listOf("descarga_clips", "lectura_local").forEach { seconds.putIfAbsent(it, 0.0) }
             return uri to Measurement(seconds, Build.MODEL, Build.VERSION.RELEASE, ram.totalMem,
                 initial, thermal(), output.length(), voiceLabel, level, peak, timings,
-                script.aspect, cuts.size, total, reusedScenes, thermalStages)
+                script.aspect, cuts.size, total, reusedScenes, thermalStages, req.settings.scriptEngine)
         } finally {
             withContext(NonCancellable + Dispatchers.IO) { dir.deleteRecursively() }
         }
