@@ -59,7 +59,6 @@ private class SceneOverlay(private val cut:Cut):CanvasOverlay(true) {
 }
 @androidx.annotation.OptIn(UnstableApi::class)
 internal class Renderer(private val context:Context,private val stage:(String,Float)->Unit) {
-    private val voice:MotorVoz=SilenceVoice()
     private val clock=Timings()
     private val power=requireNotNull(context.getSystemService(PowerManager::class.java))
     private fun thermal():Int?=if(Build.VERSION.SDK_INT>=29)power.currentThermalStatus else null
@@ -68,20 +67,39 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
         val initial=thermal()
         try {
             val script=req.script()
-            val paths=mutableListOf<File>()
-            stage("Descarga de clips y lectura local",.05f)
-            for((i,input) in req.inputs.withIndex()) {
-                val from=clock.begin()
-                val source=if(input.source==Source.BIBLIOTECA) Library(context) else OwnMedia(context,input,dir)
-                paths+=File(source.resolve(input.search))
-                clock.end(if(input.source==Source.BIBLIOTECA)"descarga_clips" else "lectura_local",from)
-                stage("Medio "+(i+1)+"/3",.05f+.15f*(i+1)/req.inputs.size)
+            val model = VoiceModel(context)
+            val timings = mutableListOf<VoiceTiming>()
+            val loadStart = clock.begin()
+            val voice: MotorVoz = if (req.allowSilence && !model.ready()) {
+                SilenceVoice()
+            } else {
+                val paths = model.ensure { label, progress -> stage(label, 0.02f + progress * 0.13f) }
+                stage("Cargando modelo de voz", 0.15f)
+                withContext(Dispatchers.Default) { SupertonicVoice(paths, 4) }
             }
-            stage("Voz: "+voice.label,.22f)
-            val vo=clock.begin()
-            val lines=withContext(Dispatchers.Default){script.scenes.map{currentCoroutineContext().ensureActive();voice.synthesize(it.say,script.language,script.voice.voice,script.voice.speed,8,4)}}
-            clock.end("voz_silencio",vo)
-            val cuts=Timeline.build(script,lines.map{it.seconds})
+            clock.end("carga_modelo_voz", loadStart)
+            val voiceLabel = voice.label
+            stage("Voz: $voiceLabel", 0.16f)
+            val voiceStart = clock.begin()
+            val lines = try {
+                withContext(Dispatchers.Default) {
+                    script.scenes.map { scene ->
+                        currentCoroutineContext().ensureActive()
+                        val begin = System.nanoTime()
+                        val pcm = voice.synthesize(scene.say, script.language, script.voice.voice, script.voice.speed, 8, 4)
+                        val elapsed = (System.nanoTime() - begin) / 1e9
+                        if (voice is SupertonicVoice) {
+                            timings += VoiceTiming(scene.id, elapsed, pcm.seconds, elapsed / pcm.seconds, 8, 4)
+                        }
+                        pcm
+                    }
+                }
+            } finally {
+                withContext(NonCancellable + Dispatchers.Default) { (voice as? SupertonicVoice)?.close() }
+            }
+            clock.end("voz", voiceStart)
+            val cuts = Timeline.build(script, lines.map { it.seconds })
+            val paths = resolveMedia(req, cuts, dir)
             val total=cuts.sumOf{it.length}
             stage("Preparar clips",.30f)
             val prep=clock.begin()
@@ -100,13 +118,16 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
                     require(available>=begin+ms){"Clip "+(i+1)+" demasiado corto; elige otro medio"}
                     media.setClippingConfiguration(MediaItem.ClippingConfiguration.Builder().setStartPositionMs(begin).setEndPositionMs(begin+ms).build())
                 }
-                val effects=mutableListOf<Effect>(Presentation.createForWidthAndHeight(1080,1920,Presentation.LAYOUT_SCALE_TO_FIT_WITH_CROP))
+                val effects = mutableListOf<Effect>()
                 if(image)effects+=object:MatrixTransformation{
                     override fun getMatrix(presentationTimeUs:Long):Matrix {
                         val tr=Motion.at(input.motion,presentationTimeUs/1e6,cut.length)
                         return Matrix().apply{setScale(tr.scale.toFloat(),tr.scale.toFloat());postTranslate(tr.x.toFloat(),tr.y.toFloat())}
                     }
                 }
+                effects += Presentation.createForWidthAndHeight(
+                    1080, 1920, Presentation.LAYOUT_SCALE_TO_FIT_WITH_CROP
+                )
                 val edited=EditedMediaItem.Builder(media.build()).setRemoveAudio(true).setFrameRate(30)
                     .setEffects(Effects(emptyList(),effects))
                 if(image)edited.setDurationUs(ms*1000)
@@ -162,8 +183,27 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
             val ram=ActivityManager.MemoryInfo().also{requireNotNull(context.getSystemService(ActivityManager::class.java)).getMemoryInfo(it)}
             val seconds=clock.snapshot().toMutableMap()
             listOf("descarga_clips","lectura_local").forEach { seconds.putIfAbsent(it,0.0) }
-            return uri to Measurement(seconds,Build.MODEL,Build.VERSION.RELEASE,ram.totalMem,initial,thermal(),output.length(),voice.label,level,peak)
+            return uri to Measurement(seconds,Build.MODEL,Build.VERSION.RELEASE,ram.totalMem,initial,thermal(),output.length(), voiceLabel, level, peak, timings)
         } finally { withContext(NonCancellable+Dispatchers.IO){dir.deleteRecursively()} }
+    }
+
+    private suspend fun resolveMedia(req: Request, cuts: List<Cut>, dir: File): List<File> {
+        val used = mutableSetOf<String>()
+        val library = Library(context)
+        return req.inputs.mapIndexed { index, input ->
+            stage("Medio ${index + 1}/${req.inputs.size}", 0.20f + 0.10f * index / req.inputs.size)
+            val start = clock.begin()
+            val path = if (input.source == Source.BIBLIOTECA) {
+                library.resolve(
+                    queriesFor(input), (cuts[index].length * 1000).roundToLong(),
+                    used, input.scene.title.ifBlank { input.scene.id }, dir
+                )
+            } else {
+                OwnMedia(context, input, dir).resolve(input.search)
+            }
+            clock.end(if (input.source == Source.BIBLIOTECA) "descarga_clips" else "lectura_local", start)
+            File(path)
+        }
     }
 
     private suspend fun export(composition:Composition,dest:File)=withContext(Dispatchers.Main.immediate){

@@ -32,13 +32,19 @@ class RenderService:Service(){
         RenderStore.state.value=RenderState("Iniciando",true)
         job=scope.launch{
             try {
-                val (uri,measurement)=Renderer(this@RenderService){label,p->
-                    RenderStore.state.value=RenderState(label,true,p)
-                    manager.notify(1,notification(label,p))
-                }.run(request)
-                RenderStore.state.value=RenderState("Resultado",false,1f,movie=uri,measurement=measurement)
+                val progress: (String, Float) -> Unit = { label, p ->
+                    RenderStore.state.value = RenderState(label, true, p)
+                    manager.notify(1, notification(label, p))
+                }
+                if (request.benchmark) {
+                    val result = benchmarkVoice(this@RenderService, progress)
+                    RenderStore.state.value = RenderState("Resultado", false, 1f, benchmark = result)
+                } else {
+                    val (uri, measurement) = Renderer(this@RenderService, progress).run(request)
+                    RenderStore.state.value = RenderState("Resultado", false, 1f, movie = uri, measurement = measurement)
+                }
             } catch(e:CancellationException){RenderStore.state.value=RenderState("Cancelado")}
-            catch(e:Exception){RenderStore.state.value=RenderState("Falló",error="No se completó el render: "+e.javaClass.simpleName+(if(e is IllegalArgumentException) " — "+e.message.orEmpty().take(150) else ""))}
+            catch(e:Exception){RenderStore.state.value=RenderState("Falló",error="No se completó el render: "+e.javaClass.simpleName+(if(e is IllegalArgumentException) ": "+e.message.orEmpty().take(240) else ""))}
             finally{stopForeground(STOP_FOREGROUND_REMOVE);stopSelf()}
         }
         return START_NOT_STICKY

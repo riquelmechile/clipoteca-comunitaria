@@ -21,22 +21,30 @@ private const val VIDEO_LIMIT=100L*1024*1024
 private const val PHOTO_LIMIT=10L*1024*1024
 
 internal fun hash(s:String)=MessageDigest.getInstance("SHA-256").digest(s.toByteArray()).joinToString(""){"%02x".format(it)}
-private suspend fun copyBounded(input:InputStream,output:OutputStream,limit:Long) {
+internal suspend fun copyBounded(
+    input: InputStream,
+    output: OutputStream,
+    limit: Long,
+    progress: (Long) -> Unit = {}
+) {
     val buf=ByteArray(65536);var total=0L
     while(true) {
         currentCoroutineContext().ensureActive()
         val n=input.read(buf); if(n<0)break
         total+=n;require(total<=limit){"Archivo excede límite"}
-        output.write(buf,0,n)
+        output.write(buf, 0, n)
+        progress(total)
     }
 }
-private suspend fun request(url:String,body:String?=null,consume:suspend (InputStream)->Unit) {
+internal suspend fun request(url: String, body: String? = null, consume: suspend (InputStream) -> Unit) {
     require(URL(url).protocol=="https")
     var address=url
     repeat(6) {
         currentCoroutineContext().ensureActive()
         val connection=(URL(address).openConnection() as HttpURLConnection).apply {
-            connectTimeout=5000;readTimeout=1000;instanceFollowRedirects=false
+            connectTimeout = 10000
+            readTimeout = 20000
+            instanceFollowRedirects = false
             if(body!=null){requestMethod="POST";doOutput=true;setRequestProperty("Content-Type","application/json")}
         }
         try {
@@ -46,40 +54,152 @@ private suspend fun request(url:String,body:String?=null,consume:suspend (InputS
                 address=URL(URL(address),connection.getHeaderField("Location") ?: error("Redirección inválida")).toString()
                 require(URL(address).protocol=="https")
             } else {
-                require(status==200){"Biblioteca HTTP "+status}
+                require(status == 200) { "Descarga HTTP $status" }
                 connection.inputStream.use { consume(it) };return
             }
         } finally { connection.disconnect() }
     }
     error("Demasiadas redirecciones")
 }
-class Library(private val context:Context):FuenteClips {
-    override val capabilities=Capabilities(true,false,false)
-    override suspend fun resolve(query:String):String=withContext(Dispatchers.IO) {
-        require(query.length in 1..200)
-        val body=buildJsonObject {
-            put("query",query)
-            putJsonObject("filters"){put("aspect_ratio","9:16");put("limit",5);put("import_if_missing",false)}
-        }.toString()
-        val response=ByteArrayOutputStream()
-        request(BASE+"/v1/search",body){copyBounded(it,response,1024*1024)}
-        val clips=Json.parseToJsonElement(response.toString("UTF-8")).jsonObject.getValue("clips").jsonArray
-        val url=clips.firstNotNullOfOrNull { it.jsonObject["storage"]?.jsonObject?.get("asset_url")?.jsonPrimitive?.contentOrNull }
-            ?: error("No hay clips. Elige otro término o medio propio.")
-        val dir=File(context.cacheDir,"clips").apply{mkdirs()}
-        val target=File(dir,hash(url)+".mp4")
-        if(!target.isFile || target.length()==0L || target.length()>VIDEO_LIMIT) {
-            val part=File.createTempFile("clip-",".part",dir)
-            try { request(url){input->part.outputStream().use{copyBounded(input,it,VIDEO_LIMIT)}}
-                require(part.length()>0 && part.renameTo(target)){"No se pudo guardar clip"}
-            } finally { part.delete() }
+internal fun sha256(file: File): String {
+    val digest = MessageDigest.getInstance("SHA-256")
+    file.inputStream().use { input ->
+        val buffer = ByteArray(65536)
+        while (true) {
+            val count = input.read(buffer)
+            if (count < 0) break
+            digest.update(buffer, 0, count)
         }
+    }
+    return digest.digest().joinToString("") { "%02x".format(it) }
+}
+
+private data class LibraryClip(
+    val id: String,
+    val url: String,
+    val duration: Double,
+    val pixels: Long,
+    val bytes: Long,
+    val sha: String
+)
+
+class Library(private val context: Context) : FuenteClips {
+    override val capabilities = Capabilities(true, false, false)
+
+    override suspend fun resolve(query: String): String =
+        resolve(listOf(query), 0L, mutableSetOf(), query, null)
+
+    private suspend fun search(query: String): List<LibraryClip> {
+        val body = buildJsonObject {
+            put("query", query)
+            putJsonObject("filters") {
+                put("limit", 5)
+                put("import_if_missing", false)
+            }
+        }.toString()
+        val response = ByteArrayOutputStream()
+        request(BASE + "/v1/search", body) { copyBounded(it, response, 1024 * 1024) }
+        val clips = Json.parseToJsonElement(response.toString("UTF-8"))
+            .jsonObject.getValue("clips").jsonArray
+        return clips.mapNotNull { element ->
+            runCatching {
+                val clip = element.jsonObject
+                val media = clip.getValue("media").jsonObject
+                val url = clip.getValue("storage").jsonObject.getValue("asset_url").jsonPrimitive.content
+                LibraryClip(
+                    clip.getValue("id").jsonPrimitive.content,
+                    url,
+                    media.getValue("duration_seconds").jsonPrimitive.double,
+                    media.getValue("width").jsonPrimitive.long * media.getValue("height").jsonPrimitive.long,
+                    media.getValue("size_bytes").jsonPrimitive.long,
+                    media.getValue("sha256").jsonPrimitive.content.lowercase()
+                )
+            }.getOrNull()
+        }
+    }
+
+    private suspend fun download(clip: LibraryClip, minimumMs: Long): File {
+        require(clip.bytes in 1..VIDEO_LIMIT && clip.sha.matches(Regex("[a-f0-9]{64}")))
+        val dir = File(context.cacheDir, "clips").apply { mkdirs() }
+        val target = File(dir, clip.sha + ".mp4")
+        if (!target.isFile || target.length() != clip.bytes || sha256(target) != clip.sha) {
+            target.delete()
+            val part = File.createTempFile("clip-", ".part", dir)
+            try {
+                request(clip.url) { input ->
+                    part.outputStream().use { copyBounded(input, it, clip.bytes) }
+                }
+                require(part.length() == clip.bytes && sha256(part) == clip.sha) {
+                    "Clip con tamaño o SHA-256 incorrecto"
+                }
+                require(part.renameTo(target)) { "No se pudo guardar clip" }
+            } finally {
+                part.delete()
+            }
+        }
+        require(durationMs(target) >= minimumMs) { "Duración real insuficiente" }
         target.setLastModified(System.currentTimeMillis())
-        val candidates=dir.listFiles()?.filter { it.extension=="mp4" }?.sortedByDescending{it.lastModified()}.orEmpty()
-        var total=0L;for(f in candidates){total+=f.length();if(total>300L*1024*1024 && f!=target)f.delete()}
-        target.absolutePath
+        var total = 0L
+        for (file in dir.listFiles().orEmpty().filter { it.extension == "mp4" }
+            .sortedByDescending { it.lastModified() }) {
+            total += file.length()
+            if (total > 300L * 1024 * 1024 && file != target) file.delete()
+        }
+        return target
+    }
+
+    suspend fun resolve(
+        queries: List<String>,
+        minimumMs: Long,
+        used: MutableSet<String>,
+        scene: String,
+        renderDir: File?
+    ): String = withContext(Dispatchers.IO) {
+        val repeated = linkedMapOf<String, LibraryClip>()
+        val attempted = mutableSetOf<String>()
+        suspend fun attempt(clip: LibraryClip): String? {
+            if (!attempted.add(clip.id)) return null
+            return try {
+                val cached = download(clip, minimumMs)
+                val result = if (renderDir == null) cached else {
+                    val local = File.createTempFile("library-", ".mp4", renderDir)
+                    cached.inputStream().use { input ->
+                        local.outputStream().use { copyBounded(input, it, clip.bytes) }
+                    }
+                    local
+                }
+                used.add(clip.id)
+                result.absolutePath
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+        }
+        for (query in queries.map { it.trim() }.filter { it.length in 1..200 }.distinct()) {
+            currentCoroutineContext().ensureActive()
+            val candidates = search(query)
+                .filter { it.duration.isFinite() && it.duration * 1000 >= minimumMs }
+                .sortedByDescending { it.pixels }
+            for (clip in candidates) {
+                if (clip.id in used) repeated.putIfAbsent(clip.id, clip)
+                else attempt(clip)?.let { return@withContext it }
+            }
+        }
+        for (clip in repeated.values) attempt(clip)?.let { return@withContext it }
+        throw IllegalArgumentException(
+            "Escena $scene: no hay un clip válido de duración suficiente. Cambia el término o usa un medio propio."
+        )
     }
 }
+
+internal fun queriesFor(input: Input): List<String> {
+    val stop = setOf("para", "como", "desde", "entre", "sobre", "del", "los", "las", "una", "con", "the", "and")
+    val words = Regex("[\\p{L}\\p{N}]+").findAll(input.search).map { it.value }
+        .filter { it.length >= 3 && it.lowercase() !in stop }.toList()
+    return listOf(input.search) + input.scene.query?.es.orEmpty() + input.scene.query?.en.orEmpty() + words
+}
+
 class OwnMedia(private val context:Context,private val input:Input,private val dir:File):FuenteClips {
     override val capabilities=Capabilities(false,false,false)
     override suspend fun resolve(query:String):String=withContext(Dispatchers.IO) {
@@ -102,12 +222,19 @@ private fun cleanPhoto(raw:File,dir:File,framing:String):File {
     val exif=ExifInterface(raw)
     val matrix=Matrix().apply { if(exif.isFlipped)postScale(-1f,1f);postRotate(exif.rotationDegrees.toFloat()) }
     val rotated=Bitmap.createBitmap(photo,0,0,photo.width,photo.height,matrix,true)
-    val out=Bitmap.createBitmap(1080,1920,Bitmap.Config.ARGB_8888)
+    // Conserva resolución para el zoom máximo sin ampliar la foto original.
+    val desiredWidth = 1536
+    val desiredHeight = 2728
+    val desiredScale = Motion.framing(rotated.width, rotated.height, desiredWidth, desiredHeight, framing)
+    val factor = minOf(1.0, 1.0 / desiredScale)
+    val width = (desiredWidth * factor).toInt().coerceAtLeast(1)
+    val height = (desiredHeight * factor).toInt().coerceAtLeast(1)
+    val out = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
     try {
         val canvas=Canvas(out);canvas.drawColor(Color.rgb(11,23,49))
-        val scale=Motion.framing(rotated.width,rotated.height,1080,1920,framing).toFloat()
+        val scale=Motion.framing(rotated.width, rotated.height, width, height, framing).toFloat()
         val w=rotated.width*scale;val h=rotated.height*scale
-        canvas.drawBitmap(rotated,null,RectF((1080-w)/2,(1920-h)/2,(1080+w)/2,(1920+h)/2),Paint(Paint.FILTER_BITMAP_FLAG))
+        canvas.drawBitmap(rotated,null,RectF((width-w)/2,(height-h)/2,(width+w)/2,(height+h)/2),Paint(Paint.FILTER_BITMAP_FLAG))
         return File.createTempFile("photo-",".png",dir).also { file->file.outputStream().use { check(out.compress(Bitmap.CompressFormat.PNG,100,it)) } }
     } finally { out.recycle(); if(rotated!==photo)rotated.recycle();photo.recycle() }
 }

@@ -1,13 +1,14 @@
-# Clipoteca Android A1
+# Clipoteca Android A1b
 
-Prototipo de render local, no APK validado todavía. El módulo core es Kotlin JVM;
-la app usa Compose y Media3 Transformer. El motor actual es **silencio** (ver
-docs/android/A1_PROTOTIPO.md). No se debe interpretar su tiempo como rendimiento de TTS.
+Prototipo de render local con Compose, Media3 Transformer y voz Supertonic 3
+int8 mediante sherpa-onnx 2.0.4. El modelo se instala al primer uso con
+consentimiento (123 MiB, Wi-Fi recomendado, licencia OpenRAIL-M).
+Puede continuar en silencio si rechaza descargarlo. Las mediciones indican
+el motor usado; el silencio no proporciona métricas de síntesis TTS.
 
 ## Compilar
 
 JDK 17, SDK Android platform 36, build tools 37.0.0, curl y sha256sum.
-Desde la raíz:
 
 ```sh
 cd android
@@ -15,29 +16,34 @@ chmod +x gradlew
 ./gradlew :core:test :app:assembleRelease
 ```
 
-El bootstrap obtiene el JAR oficial de Gradle 9.9.3, valida SHA-256 y deja que
-el wrapper valide la distribución con el hash fijado. No hay binarios
-versionados. La tarea checkNoEspeak es finalizadora de assembleRelease:
-inspecciona cada .so dentro del APK, falla con marcas prohibidas o ABI distinta.
-Release usa R8 y firma de debug; no es una firma de distribución.
+Gradle 9.9.3 y el AAR oficial sherpa-onnx se descargan con SHA-256 fijado.
+El AAR pesa 58.117.176 bytes y su digest es
+1a0408dd0b315e20c2f7a340476c56e5581e923f44e0dc38e9f7750640905efc.
+El APK solo contiene arm64-v8a; R8 conserva clases JNI y se excluyen
+las API C/C++ no usadas. checkNoEspeak comprueba huellas reales de eSpeak,
+no menciones de fonemizadores externos en mensajes de aviso.
 
 ## Instalar y medir
 
+En GitHub Actions, abre la corrida Android del PR, descarga el artefacto
+APK y extrae el archivo .apk. Cada compilación del CI firma con una clave
+de depuración nueva: para instalar una versión más nueva, desinstala la
+anterior (se borrarán sus datos privados, incluido el modelo).
+
 ```sh
-adb install -r app/build/outputs/apk/release/app-release.apk
+adb uninstall io.github.riquelmechile.clipoteca
+adb install app-release.apk
 ```
 
-1. Abrir Clipoteca A1. Usar las tres escenas de ejemplo o editar narración/título.
-2. Elegir biblioteca, video propio o foto propia. En videos puede indicar segundo
-   inicial; si es demasiado corto, escoger otro medio. Para biblioteca no hay importación.
-3. Renderizar. Se muestran etapas y se puede cancelar. En Android 10+ el resultado
-   aparece en Movies/Clipoteca; en Android 8/9 se queda en almacenamiento privado
-   de la app porque no se solicitan permisos de almacenamiento.
-4. Reproducir en Resultado y compartir timings.json (no incluye texto, URI ni rutas).
-5. En el Fold7, comparar pantalla plegada/desplegada y ejecución en segundo plano.
-   Repetir tres veces en frío y con caché caliente, anotar temperatura y batería
-   manualmente. No confundir el tiempo de silencio con voz real.
-6. Medir voz informa de la indisponibilidad de Supertonic, no genera valores de prueba falsos.
+1. Abre Clipoteca. Edita las tres escenas o usa los ejemplos.
+2. Selecciona biblioteca, video o foto. La biblioteca busca por términos y
+   valida duración, tamaño y SHA-256; no importa clips.
+3. Renderiza y acepta la licencia del modelo si corresponde. Puedes cancelar.
+4. Reproduce el MP4 y comparte timings.json. En Android 10+ se guarda en
+   Movies/Clipoteca; en Android 8/9 queda en almacenamiento privado.
+5. Usa Medir voz para 5/8 pasos y 2/4 hilos, con segundos, RTF y estado térmico.
+6. En el Fold7, repite en frío/caliente y plegado/desplegado.
 
-Verificar el APK con apkanalyzer, zipalign -c -P 16 y dispositivo real.
-No utilizar el prototipo como release de producción.
+Tamaño del APK A1b: pendiente de CI. Instalación, alineación 16 KiB final,
+voz real, velocidad, temperatura, cancelación y salida audiovisual en
+teléfono aún no verificadas. Ver docs/android/A1_PROTOTIPO.md.

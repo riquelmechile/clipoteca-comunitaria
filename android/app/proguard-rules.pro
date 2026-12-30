@@ -1,1 +1,2 @@
-# No JNI/TTS in the fallback build. Media3/Compose supply their own consumer rules.
+# La API JNI busca clases y miembros por nombre.
+-keep class com.k2fsa.sherpa.onnx.** { *; }

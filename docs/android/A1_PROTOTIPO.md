@@ -3,7 +3,7 @@
 ## Alcance
 
 Solo android/ y docs/android/. Sin cambios al pipeline, Worker o MCP, sin secretos
-ni contribución de medios. Kotlin 2.5.0, AGP 9.6.0, API 26/36, Media3 1.11.2.
+ni contribución de medios. Kotlin 2.5.0, AGP 9.5.3, API 26/36, Media3 1.11.2.
 Guion serializable con carga de ejemplos en pruebas, timeline cuantizado a beats
 (0,3 s de entrada, 0,6/1,2 s de relleno, mínimos y máximo 60 s), palabras
 proporcionales. Movimiento de foto con 42 % de zoom y desplazamiento horizontal.
@@ -17,32 +17,50 @@ primer plano, reproductor y recibo JSON sin contenido privado. El proceso prepar
 MP4 intermedios para separar preparación de composición. El audio se codifica
 a AAC antes del montaje final; se solicita transmux para evitar recodificarlo.
 
-## Bloqueo de voz
+## Voz local A1b
 
-La documentación upstream de sherpa-onnx 2.0.4 describe construir el AAR a partir de
-fuentes y bibliotecas nativas Android. Se encontró ejemplo Kotlin Supertonic pero
-no se pudo obtener/verificar un AAR 2.0.4 oficial con SHA-256, alineación ELF 16 KiB
-y ausencia de eSpeak desde el host. No se afirma que el AAR no exista. Conforme a
-la regla de la misión, se deja SilenceVoice detrás de MotorVoz, identificado en
-la interfaz y en la medición. No se usa sherpa 1.x ni se descarga el modelo.
+AAR oficial sherpa-onnx 2.0.4, 58.117.176 bytes, SHA-256
+1a0408dd0b315e20c2f7a340476c56e5581e923f44e0dc38e9f7750640905efc.
+Según inspección del coordinador, trae classes.jar, reglas ProGuard vacías,
+cuatro ABI y segmentos LOAD alineados a 0x4000 en las bibliotecas arm64.
+Se descarga durante Gradle; se conservan clases JNI con R8, se excluyen
+las API C/C++ no usadas y se comprueba que solo se empaqueta arm64-v8a.
+Las menciones de espeak-ng y piper_phonemize son avisos upstream; el control
+usa espeak-ng-data, phontab, phonindex, phondata, espeak_ng_ y libespeak.
+El coordinador comprobó cero coincidencias en 2.0.4 y huellas en 1.13.8.
 
-Asset previsto: sherpa-onnx-supertonic-3-tts-int8-2026-05-11.tar.bz2, release
+Modelo: sherpa-onnx-supertonic-3-tts-int8-2026-05-11.tar.bz2, release
 models-v1, 128774318 bytes, SHA-256
 82fa96f91c4ef8abaae3a14a3f4153facf88bed821d1f7331cec2700f432c427.
-Quedan pendientes descarga/extracción segura, caché de voz real, F1 1.2, 8 pasos y
-benchmark de 5/8 pasos con 2/4 hilos. Supertonic 3 tiene licencia OpenRAIL-M
-con restricciones de uso; no se incluye el modelo ni se sustituye el texto
-de licencia por una atribución MIT. Fuente: https://github.com/supertone-inc/supertonic/blob/main/LICENSE
-La copia íntegra exacta de la licencia del asset y su revisión quedan pendientes
-antes de habilitar voz.
+Descarga con consentimiento, tamaño y digest fijados, extracción acotada,
+sin enlaces ni rutas fuera del destino y publicación por renombrado.
+El modelo se conserva en almacenamiento privado. Licencia OpenRAIL-M
+con restricciones: https://github.com/supertone-inc/supertonic/blob/main/LICENSE.
+No se incluye en el APK. Se reutiliza un motor por render y se libera al
+terminar; F1, español, 1.2, ocho pasos y cuatro hilos. Banco de voz con
+5/8 pasos y 2/4 hilos, tiempos reales y RTF. El motor silencio se identifica
+explícitamente si el usuario rechaza la descarga.
+
+Biblioteca: consultas secuenciales, sin filtro 9:16, selección por duración
+y resolución, preferencia por clips distintos y validación SHA-256/tamaño.
+Se resuelve tras sintetizar. Fotos preparadas hasta 1536 × 2728 sin ampliar
+el original, con transformación antes de la presentación final.
+
+## Instalación
+
+Descargar el artefacto APK del check Android / apk del PR, descomprimirlo e
+instalarlo con adb o el instalador de Android. Cada corrida CI utiliza una
+clave de depuración nueva: desinstalar la aplicación anterior antes de
+instalar otra compilación (se eliminan sus datos privados y modelo).
+Tamaño APK A1b: pendiente del CI.
 
 ## Verificación pendiente / límites
 
-- Host sin Gradle, Android SDK, acceso directo de red desde terminal ni Fold7:
-  :core:test, :app:assembleRelease, R8, checkNoEspeak, instalación, reproducción,
-  permisos finales del manifiesto, APK y alineación 16 KB no verificados.
-- El wrapper JAR no se puede escribir mediante el grant de Panter (solo texto);
-  bootstrap lo obtiene con hash fijado. Debe comprobarse en CI.
+- A1 compiló en CI (corrida 52784124330): core:test, compileReleaseKotlin,
+  minifyReleaseWithR8, assembleRelease y checkNoEspeak, según el coordinador.
+  A1b requiere su propia corrida; no se presume que pase.
+- Host sin SDK Android ni Fold7: instalación, ejecución JNI, reproducción,
+  permisos finales, tamaño APK y alineación 16 KiB del APK aún no verificados.
 - No se han fijado hashes transitivos de dependencias Maven; versiones fijadas,
   faltan metadatos de verificación de dependencias.
 - CanvasOverlay, recorte, orientación de fotos (incluidas EXIF reflejadas), HDR,
@@ -58,8 +76,7 @@ antes de habilitar voz.
 - Búsqueda Worker real, disponibilidad de clips suficientes, cache, MediaStore
   y compartir medición sin rutas deben validarse. API 26-28 usa almacenamiento
   privado por política de permisos.
-- Verificación de licencia/transitivas, prueba 16 KiB y benchmark TTS bloqueados.
-- El workflow CI se entrega en descripción de PR para que el coordinador lo agregue.
+- Revisión de licencia exacta del asset y transitivas, prueba 16 KiB, descarga y benchmark TTS pendientes de validación en el teléfono.
 
 ## Smoke local ejecutado
 

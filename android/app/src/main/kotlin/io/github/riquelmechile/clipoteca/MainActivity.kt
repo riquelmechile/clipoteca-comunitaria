@@ -42,13 +42,40 @@ private fun App(){
     val inputs by RenderStore.inputs.collectAsState()
     var tab by remember { mutableStateOf("Guion") }
     var notice by remember { mutableStateOf<String?>(null) }
-    val notification=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){}
-    LaunchedEffect(state.running,state.movie){ if(state.running)tab="Render" else if(state.movie!=null)tab="Resultado" }
+    val notification = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    var consent by remember { mutableStateOf<Request?>(null) }
+    fun launch(request: Request) {
+        try {
+            RenderStore.pending = request
+            RenderStore.state.value = RenderState("Iniciando", true)
+            ContextCompat.startForegroundService(context, Intent(context, RenderService::class.java))
+            tab = "Render"
+            if (Build.VERSION.SDK_INT >= 33 &&
+                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+                PackageManager.PERMISSION_GRANTED
+            ) notification.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } catch (e: Exception) {
+            RenderStore.pending = null
+            RenderStore.state.value = RenderState("Sin iniciar")
+            notice = e.message ?: "No se pudo iniciar"
+        }
+    }
+    fun chooseVoice(request: Request) {
+        if (VoiceModel(context).ready()) launch(request) else consent = request
+    }
+    LaunchedEffect(state.running, state.movie, state.benchmark) {
+        if (state.running) tab = "Render"
+        else if (state.movie != null || state.benchmark != null) tab = "Resultado"
+    }
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(12.dp)){
         Text("Clipoteca · A1",style=MaterialTheme.typography.headlineSmall)
-        Text("Prototipo local · voz de silencio",style=MaterialTheme.typography.bodySmall)
+        Text(
+            if (VoiceModel(context).ready()) "Prototipo local · Supertonic instalado"
+            else "Prototipo local · voz disponible mediante descarga",
+            style = MaterialTheme.typography.bodySmall
+        )
         Spacer(Modifier.height(8.dp))
-        ScrollableTabRow(selectedTabIndex=listOf("Guion","Render","Resultado","Acerca de").indexOf(tab)){
+        PrimaryScrollableTabRow(selectedTabIndex=listOf("Guion","Render","Resultado","Acerca de").indexOf(tab)){
             for(name in listOf("Guion","Render","Resultado","Acerca de"))Tab(selected=tab==name,onClick={tab=name},text={Text(name)})
         }
         Spacer(Modifier.height(12.dp))
@@ -70,17 +97,14 @@ private fun App(){
                         val req=Request(inputs.toList())
                         req.script()
                         require(inputs.all{it.source==Source.BIBLIOTECA && it.search.isNotBlank() || it.source!=Source.BIBLIOTECA && it.uri!=null}){"Completa las fuentes"}
-                        RenderStore.pending=req
-                        RenderStore.state.value=RenderState("Iniciando",true)
-                        ContextCompat.startForegroundService(context,Intent(context,RenderService::class.java))
-                        tab="Render"
-                        if(Build.VERSION.SDK_INT>=33 && ContextCompat.checkSelfPermission(context,Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)
-                            notification.launch(Manifest.permission.POST_NOTIFICATIONS)
-                    }catch(e:Exception){RenderStore.pending=null;RenderStore.state.value=RenderState("Sin iniciar");notice=e.message ?: "No se pudo iniciar"}
-                },modifier=Modifier.fillMaxWidth()){Text("Renderizar")}
-                OutlinedButton(enabled=!state.running,onClick={
-                    notice="Medición de voz no disponible: falta un artefacto Android sherpa-onnx 2.0.4 verificado. No se presentan cifras ficticias para F1, 8/5 pasos o 2/4 hilos."
-                }){Text("Medir voz")}
+                        chooseVoice(req)
+                    } catch (e: Exception) {
+                        notice = e.message ?: "No se pudo iniciar"
+                    }
+                }, modifier = Modifier.fillMaxWidth()) { Text("Renderizar") }
+                OutlinedButton(enabled = !state.running, onClick = {
+                    chooseVoice(Request(inputs.toList(), benchmark = true))
+                }) { Text("Medir voz") }
             }
             "Render"->Column(verticalArrangement=Arrangement.spacedBy(12.dp)){
                 Text(state.stage.ifBlank{"Sin render activo"},style=MaterialTheme.typography.titleLarge)
@@ -90,8 +114,17 @@ private fun App(){
                 Button(enabled=state.running,onClick={context.startService(Intent(context,RenderService::class.java).setAction("cancel"))}){Text("Cancelar")}
             }
             "Resultado"->Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
-                if(state.movie==null)Text("Sin resultado todavía")
+                if (state.movie == null && state.benchmark == null) Text("Sin resultado todavía")
                 state.movie?.let{VideoPlayer(it)}
+                state.benchmark?.let { benchmark ->
+                    Text("Banco de voz · F1, español, velocidad 1,2", style = MaterialTheme.typography.titleLarge)
+                    Text("Estado térmico: ${benchmark.thermalStart ?: "N/D"} → ${benchmark.thermalEnd ?: "N/D"}")
+                    benchmark.rows.forEach { VoiceRow(it) }
+                    Button(onClick = {
+                        try { shareJson(context, benchmarkJson(benchmark)) }
+                        catch (_: Exception) { notice = "No se pudo compartir la medición" }
+                    }) { Text("Compartir medición de voz") }
+                }
                 state.measurement?.let{m->
                     Text("Medición",style=MaterialTheme.typography.titleLarge)
                     Text(m.model+" · Android "+m.android)
@@ -104,17 +137,45 @@ private fun App(){
                         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Text(label);Text(format(value)+" s")}
                         HorizontalDivider()
                     }
+                    m.voiceTimings.forEach { VoiceRow(it) }
                     Button(onClick={try{share(context,m)}catch(e:Exception){notice="No se pudo compartir la medición"}}){Text("Compartir medición")}
                 }
             }
             "Acerca de"->Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
                 Text("Clipoteca Comunitaria · MIT",style=MaterialTheme.typography.titleLarge)
-                Text("Kotlin, AndroidX Compose Material 3 y Media3: Apache-2.0. El prototipo no utiliza FFmpeg ni bibliotecas TTS nativas.")
-                Text("Supertonic 3 int8: OpenRAIL-M. Modelo previsto, no incluido ni descargado por esta variante. El uso está sujeto a las restricciones de su licencia; no se considera una licencia MIT ni Apache.")
+                Text("Kotlin, AndroidX Compose Material 3 y Media3: Apache-2.0. El prototipo no utiliza FFmpeg. sherpa-onnx 2.0.4 ejecuta la voz en el dispositivo.")
+                Text("Supertonic 3 int8: OpenRAIL-M. Modelo descargado solo con consentimiento; no está incluido en el APK. El uso está sujeto a las restricciones de su licencia; no se considera una licencia MIT ni Apache.")
                 Text("Licencia y restricciones completas del modelo: https://github.com/supertone-inc/supertonic/blob/main/LICENSE")
-                Text("Los medios personales permanecen en el teléfono. Solo la búsqueda y descarga de la biblioteca usa internet; no se aportan clips ni se envían guiones completos. Sin analítica.")
+                Text("Los medios personales permanecen en el teléfono. La descarga inicial del modelo y la búsqueda y descarga de la biblioteca usan internet; no se aportan clips ni se envían guiones completos. Sin analítica.")
             }
         }
+    }
+    consent?.let { request ->
+        AlertDialog(
+            onDismissRequest = { consent = null },
+            title = { Text("Descargar voz local") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Supertonic 3 pesa unos 123 MiB. Se recomienda Wi-Fi. Su licencia OpenRAIL-M restringe ciertos usos.")
+                    TextButton(onClick = {
+                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(MODEL_LICENSE)))
+                    }) { Text("Leer licencia OpenRAIL-M") }
+                    if (!request.benchmark) {
+                        TextButton(onClick = {
+                            consent = null
+                            launch(request.copy(allowSilence = true))
+                        }) { Text("Continuar sin voz (silencio)") }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    consent = null
+                    launch(request)
+                }) { Text("Aceptar y descargar") }
+            },
+            dismissButton = { TextButton(onClick = { consent = null }) { Text("Cancelar") } }
+        )
     }
     notice?.let{AlertDialog(onDismissRequest={notice=null},confirmButton={TextButton(onClick={notice=null}){Text("Cerrar")}},text={Text(it)})}
 }
@@ -164,14 +225,60 @@ private fun VideoPlayer(uri:Uri){
     AndroidView(factory={PlayerView(it).apply{this.player=player}},update={it.player=player},modifier=Modifier.fillMaxWidth().height(360.dp))
 }
 private fun format(value:Double)=String.format(Locale.ROOT,"%.3f",value)
-private fun share(context:Context,m:Measurement){
+@Composable
+private fun VoiceRow(row: VoiceTiming) {
+    Text(
+        "${row.line}: ${row.steps} pasos / ${row.threads} hilos · " +
+            "${format(row.synthesisSeconds)} s síntesis / ${format(row.audioSeconds)} s audio · RTF ${format(row.rtf)}"
+    )
+    row.loadSeconds?.let { Text("Carga del motor: ${format(it)} s") }
+    if (row.thermalStart != null || row.thermalEnd != null) {
+        Text("Térmico: ${row.thermalStart ?: "N/D"} → ${row.thermalEnd ?: "N/D"}")
+    }
+}
+
+private fun voiceRows(rows: List<VoiceTiming>) = buildJsonArray {
+    rows.forEach { row ->
+        add(buildJsonObject {
+            put("line", row.line)
+            put("synthesis_seconds", row.synthesisSeconds)
+            put("audio_seconds", row.audioSeconds)
+            put("rtf", row.rtf)
+            put("steps", row.steps)
+            put("threads", row.threads)
+            put("thermal_start", row.thermalStart?.let { JsonPrimitive(it) } ?: JsonNull)
+            put("thermal_end", row.thermalEnd?.let { JsonPrimitive(it) } ?: JsonNull)
+            put("load_seconds", row.loadSeconds?.let { JsonPrimitive(it) } ?: JsonNull)
+        })
+    }
+}
+
+private fun benchmarkJson(benchmark: VoiceBenchmark) = buildJsonObject {
+    put("voice", "Supertonic 3 int8")
+    put("speaker", "F1")
+    put("language", "es")
+    put("speed", 1.2)
+    put("device_model", Build.MODEL)
+    put("android", Build.VERSION.RELEASE)
+    put("thermal_start", benchmark.thermalStart?.let { JsonPrimitive(it) } ?: JsonNull)
+    put("thermal_end", benchmark.thermalEnd?.let { JsonPrimitive(it) } ?: JsonNull)
+    put("voice_timings", voiceRows(benchmark.rows))
+}
+
+private fun share(context: Context, m: Measurement) {
     val data=buildJsonObject{
         put("stage_seconds",buildJsonObject{m.seconds.forEach{(key,v)->put(key,v)}})
         put("device_model",m.model);put("android",m.android);put("ram_bytes",m.ramBytes)
         put("thermal_start",m.thermalStart?.let{JsonPrimitive(it)}?:JsonNull);put("thermal_end",m.thermalEnd?.let{JsonPrimitive(it)}?:JsonNull)
         put("mp4_bytes",m.bytes);put("voice",m.voice)
-        put("lufs",m.lufs?.let{JsonPrimitive(it)}?:JsonNull);put("peak_db",m.peakDb?.let{JsonPrimitive(it)}?:JsonNull)
+        put("lufs", m.lufs?.let { JsonPrimitive(it) } ?: JsonNull)
+        put("peak_db", m.peakDb?.let { JsonPrimitive(it) } ?: JsonNull)
+        put("voice_timings", voiceRows(m.voiceTimings))
     }
+    shareJson(context, data)
+}
+
+private fun shareJson(context: Context, data: JsonObject) {
     val dir=File(context.cacheDir,"measurements").apply{mkdirs()}
     val file=File(dir,"timings.json").apply{writeText(data.toString())}
     val uri=FileProvider.getUriForFile(context,context.packageName+".files",file)
