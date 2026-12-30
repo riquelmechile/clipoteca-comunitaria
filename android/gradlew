@@ -1,0 +1,15 @@
+#!/bin/sh
+# Text-only bootstrap: verify the official wrapper JAR before executing it.
+set -eu
+cd "$(dirname "$0")"
+jar=gradle/wrapper/gradle-wrapper.jar
+sha=621008afc4f5d59357fcf06ffa644dd5aade5e091bdc363742710445f73cdaf8
+if [ ! -f "$jar" ]; then
+  tmp=$(mktemp)
+  trap 'rm -f "$tmp"' EXIT HUP INT TERM
+  curl --fail --location --proto '=https' --proto-redir '=https' --output "$tmp" https://raw.githubusercontent.com/gradle/gradle/v9.9.3/gradle/wrapper/gradle-wrapper.jar
+  printf '%s  %s\n' "$sha" "$tmp" | sha256sum -c -
+  mv "$tmp" "$jar"
+fi
+printf '%s  %s\n' "$sha" "$jar" | sha256sum -c -
+exec java -classpath "$jar" org.gradle.wrapper.GradleWrapperMain "$@"
