@@ -19,20 +19,33 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
 
-internal data class NanoFailure(val type: String, val code: Int?, val message: String?) {
+internal data class NanoFailure(
+    val type: String, val code: Int?, val message: String?, val brief: String? = message,
+) {
     fun userMessage(): String = when (code) {
         GenAiException.ErrorCode.BUSY -> "Android pidió esperar un momento"
         GenAiException.ErrorCode.PER_APP_BATTERY_USE_QUOTA_EXCEEDED ->
             "Se acabó por hoy el uso que Android le da a esta app"
         GenAiException.ErrorCode.BACKGROUND_USE_BLOCKED -> "Mantén Clipoteca en pantalla"
-        else -> listOfNotNull(type, code?.let { "Código $it" }, message).joinToString(": ")
+        else -> listOfNotNull(type, code?.let { "Código $it" }, brief).joinToString(": ")
     }
 
     companion object {
         fun from(error: Throwable): NanoFailure {
-            val cause = generateSequence(error) { it.cause?.takeIf { cause -> cause !== it } }
-                .take(16).firstOrNull { it is GenAiException } ?: error
-            return NanoFailure(cause.javaClass.name, (cause as? GenAiException)?.errorCode, cause.message)
+            val chain = generateSequence(error) { it.cause?.takeIf { cause -> cause !== it } }.take(16).toList()
+            val cause = chain.firstOrNull { it is GenAiException } ?: error
+            val frames = cause.stackTrace.take(14).joinToString(" < ") {
+                it.className + "." + it.methodName + ":" + it.lineNumber
+            }
+            val others = chain.filter { it !== cause }.joinToString(" <- ") {
+                it.javaClass.name + ": " + it.message.orEmpty()
+            }
+            val detail = listOfNotNull(
+                cause.message,
+                frames.takeIf { it.isNotEmpty() }?.let { "Traza: $it" },
+                others.takeIf { it.isNotEmpty() }?.let { "Cadena: $it" },
+            ).joinToString(" | ").ifEmpty { null }
+            return NanoFailure(cause.javaClass.name, (cause as? GenAiException)?.errorCode, detail, cause.message)
         }
     }
 }

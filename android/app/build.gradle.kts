@@ -99,7 +99,8 @@ android {
     }
     buildTypes {
         release {
-            isMinifyEnabled = true
+            // Sin minificar mientras se descarta R8 como causa de un NullPointerException de ML Kit GenAI.
+            isMinifyEnabled = false
             signingConfig = signingConfigs.getByName("debug")
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
