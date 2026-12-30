@@ -2,75 +2,169 @@ package io.github.riquelmechile.clipoteca
 
 import com.google.mlkit.genai.common.DownloadStatus
 import com.google.mlkit.genai.common.FeatureStatus
+import com.google.mlkit.genai.common.GenAiException
+import com.google.mlkit.genai.prompt.Feature
 import com.google.mlkit.genai.prompt.Generation
+import com.google.mlkit.genai.prompt.GenerativeModel
 import com.google.mlkit.genai.prompt.SystemInstruction
 import com.google.mlkit.genai.prompt.TextPart
 import com.google.mlkit.genai.prompt.generateContentRequest
 import io.github.riquelmechile.clipoteca.core.Capabilities
 import io.github.riquelmechile.clipoteca.core.MotorGuionGenerativo
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeout
 
-internal object NanoEngine : MotorGuionGenerativo {
-    override val capabilities = Capabilities(false, false, false)
-
-    suspend fun status(): Int {
-        val client = Generation.getClient()
-        return try {
-            client.checkStatus()
-        } finally {
-            client.close()
-        }
+internal data class NanoFailure(val type: String, val code: Int?, val message: String?) {
+    fun userMessage(): String = when (code) {
+        GenAiException.ErrorCode.BUSY -> "Android pidió esperar un momento"
+        GenAiException.ErrorCode.PER_APP_BATTERY_USE_QUOTA_EXCEEDED ->
+            "Se acabó por hoy el uso que Android le da a esta app"
+        GenAiException.ErrorCode.BACKGROUND_USE_BLOCKED -> "Mantén Clipoteca en pantalla"
+        else -> listOfNotNull(type, code?.let { "Código $it" }, message).joinToString(": ")
     }
 
-    suspend fun download(progress: (String) -> Unit) {
-        val client = Generation.getClient()
-        try {
-            client.download().collect { state ->
-                when (state) {
-                    is DownloadStatus.DownloadStarted -> progress("Iniciando descarga")
-                    is DownloadStatus.DownloadProgress -> progress(
-                        "Descargados " + state.totalBytesDownloaded / 1048576 + " MiB"
-                    )
-                    DownloadStatus.DownloadCompleted -> progress("Descarga completa")
-                    is DownloadStatus.DownloadFailed -> throw IllegalArgumentException("No se pudo descargar Nano")
-                    else -> Unit
-                }
-            }
-        } finally {
-            client.close()
-        }
-    }
-
-    override suspend fun generate(system: String, prompt: String): String {
-        val client = Generation.getClient()
-        try {
-            require(client.checkStatus() == FeatureStatus.AVAILABLE) { "Gemini Nano no está disponible todavía" }
-            val limit = client.getTokenLimit()
-            val estimatedInput = (system.length + prompt.length) / 2 + 64
-            val output = (limit - estimatedInput).coerceAtMost(1536)
-            require(output >= 256) { "El tema excede el contexto de Gemini Nano" }
-            val request = if (client.isSystemPromptAvailable()) {
-                generateContentRequest(SystemInstruction(system), TextPart(prompt)) {
-                    temperature = 0.4f
-                    maxOutputTokens = output
-                }
-            } else {
-                generateContentRequest(TextPart(system + "\n" + prompt)) {
-                    temperature = 0.4f
-                    maxOutputTokens = output
-                }
-            }
-            return client.generateContent(request).candidates.firstOrNull()?.text.orEmpty()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: IllegalArgumentException) {
-            throw e
-        } catch (_: Exception) {
-            throw IllegalArgumentException("Gemini Nano no respondió. Mantén Clipoteca en primer plano.")
-        } finally {
-            client.close()
+    companion object {
+        fun from(error: Throwable): NanoFailure {
+            val cause = generateSequence(error) { it.cause?.takeIf { cause -> cause !== it } }
+                .take(16).firstOrNull { it is GenAiException } ?: error
+            return NanoFailure(cause.javaClass.name, (cause as? GenAiException)?.errorCode, cause.message)
         }
     }
 }
 
+internal data class NanoStatus(
+    val state: Int? = null,
+    val model: String? = null,
+    val error: NanoFailure? = null,
+) {
+    val selectable: Boolean
+        get() = state == FeatureStatus.AVAILABLE || state == FeatureStatus.DOWNLOADABLE
+
+    val name: String
+        get() = when (state) {
+            FeatureStatus.AVAILABLE -> "AVAILABLE"
+            FeatureStatus.DOWNLOADABLE -> "DOWNLOADABLE"
+            FeatureStatus.DOWNLOADING -> "DOWNLOADING"
+            FeatureStatus.UNAVAILABLE -> "UNAVAILABLE"
+            null -> "sin respuesta"
+            else -> "desconocido ($state)"
+        }
+}
+
+internal object NanoEngine : MotorGuionGenerativo {
+    override val capabilities = Capabilities(false, false, false)
+    private val client: GenerativeModel by lazy { Generation.getClient() }
+    private val inference = Mutex()
+
+    // Keep one process-wide client; closing it after a call can mask the actual result.
+    suspend fun status(): NanoStatus {
+        val state = try {
+            client.checkStatus()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return NanoStatus(error = NanoFailure.from(e))
+        } catch (e: LinkageError) {
+            return NanoStatus(error = NanoFailure.from(e))
+        }
+        if (state != FeatureStatus.AVAILABLE) return NanoStatus(state)
+        return try {
+            NanoStatus(state, client.getBaseModelName())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            NanoStatus(state, error = NanoFailure.from(e))
+        } catch (e: LinkageError) {
+            NanoStatus(state, error = NanoFailure.from(e))
+        }
+    }
+
+    suspend fun download(progress: (String) -> Unit) {
+        client.download().collect { state ->
+            when (state) {
+                is DownloadStatus.DownloadStarted -> progress("Iniciando descarga")
+                is DownloadStatus.DownloadProgress ->
+                    progress("Descargados " + state.totalBytesDownloaded / 1048576 + " MiB")
+                DownloadStatus.DownloadCompleted -> progress("Descarga completa")
+                is DownloadStatus.DownloadFailed -> throw state.e
+                else -> Unit
+            }
+        }
+    }
+
+    suspend fun warmup() {
+        try {
+            withTimeout(15000L) {
+                inference.withLock {
+                    if (client.checkStatus() == FeatureStatus.AVAILABLE) client.warmup()
+                }
+            }
+        } catch (_: TimeoutCancellationException) {
+            // Optional optimization; generation will report actual errors.
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Optional optimization; generation will report actual errors.
+        } catch (_: LinkageError) {
+            // Optional optimization; status will report actual errors.
+        }
+    }
+
+    override suspend fun generate(system: String, prompt: String): String {
+        try {
+            return withTimeout(60000L) {
+                inference.withLock {
+                    require(client.checkStatus() == FeatureStatus.AVAILABLE) {
+                        "Gemini Nano no está disponible todavía"
+                    }
+                    val limit = client.getTokenLimit()
+                    val estimatedInput = (system.length + prompt.length) / 2 + 64
+                    val output = (limit - estimatedInput).coerceAtMost(1536)
+                    require(output >= 256) { "El tema excede el contexto de Gemini Nano" }
+                    val features = try {
+                        client.getAvailableFeatures()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        emptyList()
+                    } catch (_: LinkageError) {
+                        emptyList()
+                    }
+                    val hasSystem = Feature.SYSTEM_PROMPT in features
+                    val input = if (hasSystem) prompt else "$system\n$prompt"
+                    val request = generateContentRequest(TextPart(input)) {
+                        if (hasSystem) systemInstruction = SystemInstruction(system)
+                        if (Feature.THINKING_MODE in features) enableThinking = false
+                        temperature = 0.4f
+                        maxOutputTokens = output
+                    }
+                    val response = try {
+                        client.generateContent(request)
+                    } catch (e: GenAiException) {
+                        if (e.errorCode != GenAiException.ErrorCode.BUSY) throw e
+                        delay(1500L)
+                        client.generateContent(request)
+                    }
+                    response.candidates.firstOrNull()?.text.orEmpty()
+                }
+            }
+        } catch (e: TimeoutCancellationException) {
+            throw IllegalArgumentException("Gemini Nano superó los 60 segundos de espera", e)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: GenAiException) {
+            throw IllegalArgumentException(NanoFailure.from(e).userMessage(), e)
+        } catch (e: IllegalArgumentException) {
+            throw e
+        } catch (e: Exception) {
+            throw IllegalArgumentException(NanoFailure.from(e).userMessage(), e)
+        } catch (e: LinkageError) {
+            throw IllegalArgumentException(NanoFailure.from(e).userMessage(), e)
+        }
+    }
+}

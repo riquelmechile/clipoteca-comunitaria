@@ -22,6 +22,28 @@ en CI ni se verificó Gemini Nano en un teléfono, ni se validaron cargos, laten
 con ElevenLabs. La aceptación depende de pruebas en dispositivo con las claves del usuario.
 La exportación/importación de configuración sin claves no se incluye.
 
+## Diagnóstico de Gemini Nano
+
+En Motores, Clipoteca consulta `checkStatus()` de ML Kit al abrir la pantalla, al volver a primer plano
+y al pulsar Volver a comprobar. El cliente se crea una vez por proceso y se reutiliza.
+
+- AVAILABLE: modelo listo; se muestra su nombre si Android lo devuelve. Probar muestra el texto y el tiempo.
+- DOWNLOADABLE: se puede elegir Nano como motor por defecto y descargar el modelo; se muestran los MiB recibidos.
+- DOWNLOADING: la descarga está en curso. Al terminar una descarga iniciada en Clipoteca se consulta de nuevo.
+- UNAVAILABLE: Android no ofrece el modelo a la app en ese momento; no demuestra incompatibilidad del teléfono.
+- Excepción: no se pudo consultar; no se convierte en UNAVAILABLE. Solo se indica que el teléfono no trae
+  Gemini Nano si PackageManager informa que AICore no está instalado y no hubo error de consulta.
+
+Abre Detalles y pulsa Copiar diagnóstico para copiar estado, modelo, clase, código y mensaje de error,
+versión de AICore, teléfono, Android y Clipoteca. También se conserva la excepción de la última operación
+de descarga o prueba en esa pantalla. El diagnóstico no incluye claves ni el tema del guion.
+
+Al abrir Guion con Nano por defecto se intenta precalentar el modelo sin bloquear la interfaz.
+Cada generación consulta las capacidades de instrucciones de sistema y pensamiento, mantiene el límite
+de tokens, tiene un máximo de 60 segundos y reintenta una vez tras 1,5 segundos si Android responde BUSY.
+El APK release conserva las clases de GenAI con reglas de minificación; no se ha demostrado que R8 fuera
+la causa del problema. El CI no ejecuta Nano en un teléfono: hay que comprobarlo en el dispositivo.
+
 ## Fuentes de clips
 
 Solo biblioteca es el valor inicial; Biblioteca y después fuentes y Solo fuentes habilitan búsquedas

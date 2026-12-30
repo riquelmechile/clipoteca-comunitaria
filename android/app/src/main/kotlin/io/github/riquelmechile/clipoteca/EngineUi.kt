@@ -1,5 +1,11 @@
 package io.github.riquelmechile.clipoteca
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.SystemClock
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -13,73 +19,142 @@ import io.github.riquelmechile.clipoteca.core.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import com.google.mlkit.genai.common.FeatureStatus
+import java.util.Locale
 
 @Composable
-internal fun EnginesPanel(settings: EngineSettings, enabled: Boolean, onChange: () -> Unit) {
+internal fun EnginesPanel(
+    settings: EngineSettings, enabled: Boolean, resumeCount: Int, onChange: () -> Unit,
+) {
     var script by remember { mutableStateOf(settings.scriptDefault()) }
     var voice by remember { mutableStateOf(settings.voiceDefault()) }
-    var nanoStatus by remember { mutableIntStateOf(-1) }
+    var nanoStatus by remember { mutableStateOf<NanoStatus?>(null) }
     var nanoMessage by remember { mutableStateOf("") }
+    var nanoError by remember { mutableStateOf<NanoFailure?>(null) }
     var nanoBusy by remember { mutableStateOf(false) }
+    var downloading by remember { mutableStateOf(false) }
+    var checking by remember { mutableStateOf(true) }
+    var refresh by remember { mutableIntStateOf(0) }
+    var expanded by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    var aiCore by remember { mutableStateOf(readAiCore(context)) }
     val scope = rememberCoroutineScope()
-    LaunchedEffect(Unit) {
-        nanoStatus = runCatching { NanoEngine.status() }.getOrDefault(0)
+
+    LaunchedEffect(resumeCount, refresh, nanoBusy) {
+        if (!nanoBusy) {
+            checking = true
+            try {
+                aiCore = readAiCore(context)
+                nanoStatus = NanoEngine.status()
+            } finally {
+                checking = false
+            }
+        }
     }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    fun download() {
+        if (nanoBusy || checking) return
+        nanoBusy = true
+        downloading = true
+        nanoError = null
+        nanoMessage = "Iniciando descarga"
+        scope.launch {
+            try {
+                NanoEngine.download { nanoMessage = it }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                nanoError = NanoFailure.from(e)
+                nanoMessage = "No se pudo descargar Gemini Nano: " + nanoError?.userMessage()
+            } catch (e: LinkageError) {
+                nanoError = NanoFailure.from(e)
+                nanoMessage = "No se pudo descargar Gemini Nano: " + nanoError?.userMessage()
+            } finally {
+                downloading = false
+                nanoBusy = false
+            }
+        }
+    }
+
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
         Text("Guion", style = MaterialTheme.typography.titleLarge)
         Choice("Motor por defecto", ScriptEngine.entries.filter {
-            it != ScriptEngine.NANO || nanoStatus == 3
+            it != ScriptEngine.NANO || nanoStatus?.selectable == true
         }.map { it.label }, script.label, enabled) { label ->
             script = ScriptEngine.entries.first { it.label == label }
             settings.setScriptDefault(script)
             onChange()
         }
+        val state = nanoStatus?.state
+        if (script == ScriptEngine.NANO && state == FeatureStatus.DOWNLOADABLE && !downloading) {
+            Text("Este teléfono lo trae. Falta bajar el modelo una vez.")
+            OutlinedButton(enabled = enabled && !nanoBusy && !checking, onClick = { download() }) {
+                Text("Descargar")
+            }
+        }
         for (engine in listOf(ScriptEngine.OPENAI, ScriptEngine.CLAUDE, ScriptEngine.GEMINI)) {
             CloudCard(settings, engine.name, engine.label, enabled, onChange)
         }
         Text("Gemini Nano · español experimental")
-        Text(when (nanoStatus) {
-            0 -> "Este teléfono no trae Gemini Nano"
-            1 -> "Disponible para descargar"
-            2 -> "Descargando"
-            3 -> "Disponible sin clave y sin costo"
-            else -> "Comprobando disponibilidad"
+        Text(when {
+            downloading -> "Descargando"
+            checking -> "Comprobando disponibilidad"
+            state == FeatureStatus.AVAILABLE -> "Listo en este teléfono"
+            state == FeatureStatus.DOWNLOADABLE -> "Este teléfono lo trae. Falta bajar el modelo una vez."
+            state == FeatureStatus.DOWNLOADING -> "Descargando"
+            nanoStatus?.error != null -> "No se pudo consultar Gemini Nano"
+            aiCore.missing -> "Este teléfono no trae Gemini Nano"
+            state == FeatureStatus.UNAVAILABLE -> "Android no le ofrece Gemini Nano a esta app en este momento"
+            else -> "No se pudo consultar Gemini Nano"
         })
-        if (nanoStatus == 1 || nanoStatus == 2) {
-            OutlinedButton(enabled = enabled && !nanoBusy, onClick = {
-                scope.launch {
-                    nanoBusy = true
-                    try {
-                        NanoEngine.download { nanoMessage = it }
-                        nanoStatus = NanoEngine.status()
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (_: Exception) {
-                        nanoMessage = "No se pudo descargar Gemini Nano"
-                    } finally {
-                        nanoBusy = false
-                    }
-                }
-            }) { Text("Descargar Nano") }
+        nanoStatus?.model?.let { Text("Modelo: $it") }
+        if (downloading || state == FeatureStatus.DOWNLOADING || checking) {
+            LinearProgressIndicator(Modifier.fillMaxWidth())
         }
-        if (nanoStatus == 3) {
-            OutlinedButton(enabled = enabled && !nanoBusy, onClick = {
+        if (state == FeatureStatus.DOWNLOADABLE && script != ScriptEngine.NANO) {
+            OutlinedButton(enabled = enabled && !nanoBusy && !checking, onClick = { download() }) {
+                Text("Descargar")
+            }
+        }
+        if (state == FeatureStatus.AVAILABLE) {
+            OutlinedButton(enabled = enabled && !nanoBusy && !checking, onClick = {
+                nanoBusy = true
+                nanoError = null
                 scope.launch {
-                    nanoBusy = true
+                    val start = SystemClock.elapsedRealtime()
                     try {
-                        nanoMessage = if (NanoEngine.generate("Responde en español", "Di hola").isNotBlank())
-                            "Nano respondió" else "Respuesta vacía"
+                        val response = NanoEngine.generate("Responde en español", "Di hola")
+                        val seconds = (SystemClock.elapsedRealtime() - start) / 1000.0
+                        val elapsed = String.format(Locale.ROOT, "%.2f s", seconds)
+                        nanoMessage = (response.ifBlank { "Respuesta vacía" }) + "\nTiempo: " + elapsed
                     } catch (e: CancellationException) {
                         throw e
-                    } catch (_: Exception) {
-                        nanoMessage = "Nano no respondió. Mantén la app en primer plano."
+                    } catch (e: Exception) {
+                        nanoError = NanoFailure.from(e)
+                        nanoMessage = e.message ?: "Nano no respondió"
                     } finally {
                         nanoBusy = false
                     }
                 }
-            }) { Text("Probar Nano") }
+            }) { Text("Probar") }
         }
         Text(nanoMessage)
+        OutlinedButton(enabled = !nanoBusy && !checking, onClick = { refresh++ }) {
+            Text("Volver a comprobar")
+        }
+        TextButton(onClick = { expanded = !expanded }) {
+            Text(if (expanded) "Ocultar detalles" else "Detalles")
+        }
+        if (expanded) {
+            val diagnosis = nanoDiagnosis(nanoStatus, nanoError, aiCore)
+            Text(diagnosis, style = MaterialTheme.typography.bodySmall)
+            OutlinedButton(onClick = {
+                val clipboard = context.getSystemService(ClipboardManager::class.java)
+                clipboard?.setPrimaryClip(ClipData.newPlainText("Diagnóstico Gemini Nano", diagnosis))
+            }) { Text("Copiar diagnóstico") }
+        }
         HorizontalDivider()
         Text("Voz", style = MaterialTheme.typography.titleLarge)
         Choice("Motor por defecto", VoiceEngine.entries.map { it.label }, voice.label, enabled) { label ->
@@ -94,6 +169,37 @@ internal fun EnginesPanel(settings: EngineSettings, enabled: Boolean, onChange: 
         StockPanel(settings, enabled)
     }
 }
+
+
+private data class AiCoreInfo(val version: String, val missing: Boolean = false)
+
+@Suppress("DEPRECATION")
+private fun readAiCore(context: Context): AiCoreInfo = try {
+    val info = context.packageManager.getPackageInfo("com.google.android.aicore", 0)
+    val code = if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong()
+    AiCoreInfo("${info.versionName ?: "sin nombre"} ($code)")
+} catch (_: PackageManager.NameNotFoundException) {
+    AiCoreInfo("no instalado", missing = true)
+} catch (e: Exception) {
+    AiCoreInfo("no se pudo consultar: ${e.javaClass.simpleName}: ${e.message.orEmpty()}")
+}
+
+private fun nanoDiagnosis(status: NanoStatus?, operationError: NanoFailure?, aiCore: AiCoreInfo): String =
+    buildString {
+        appendLine("Estado: ${status?.name ?: "sin consultar"}")
+        appendLine("Modelo Nano: ${status?.model ?: "N/D"}")
+        fun appendError(label: String, error: NanoFailure?) {
+            appendLine("$label: ${error?.type ?: "ninguno"}")
+            appendLine("Código: ${error?.code ?: "N/D"}")
+            appendLine("Mensaje: ${error?.message ?: "N/D"}")
+        }
+        appendError("Error de consulta", status?.error)
+        appendError("Error de operación", operationError)
+        appendLine("AICore: ${aiCore.version}")
+        appendLine("Teléfono: ${Build.MANUFACTURER} ${Build.MODEL}")
+        appendLine("Android: ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
+        append("Clipoteca: ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
+    }
 
 @Composable
 private fun CloudCard(
@@ -222,12 +328,12 @@ internal fun GenerateDialog(
     var duration by remember { mutableStateOf("30 s") }
     var format by remember { mutableStateOf(aspect) }
     var engine by remember { mutableStateOf(settings.scriptDefault()) }
-    var nanoAvailable by remember { mutableStateOf(false) }
+    var nanoStatus by remember { mutableStateOf<NanoStatus?>(null) }
     var message by remember { mutableStateOf("") }
     var job by remember { mutableStateOf<Job?>(null) }
     val scope = rememberCoroutineScope()
     val running = job != null
-    LaunchedEffect(Unit) { nanoAvailable = runCatching { NanoEngine.status() == 3 }.getOrDefault(false) }
+    LaunchedEffect(Unit) { nanoStatus = NanoEngine.status() }
     fun cancel() {
         job?.cancel()
         dismiss()
@@ -244,9 +350,34 @@ internal fun GenerateDialog(
                 }
                 Choice("Formato", VideoFormat.entries.map { it.aspect }, format, !running) { format = it }
                 Choice("Motor", ScriptEngine.entries.filter {
-                    it != ScriptEngine.MANUAL && (it != ScriptEngine.NANO || nanoAvailable)
+                    it != ScriptEngine.MANUAL && (it != ScriptEngine.NANO || nanoStatus?.selectable == true)
                 }.map { it.label }, engine.label, !running) { label ->
                     engine = ScriptEngine.entries.first { it.label == label }
+                }
+                if (engine == ScriptEngine.NANO && nanoStatus?.state == FeatureStatus.DOWNLOADABLE) {
+                    Text("Este teléfono lo trae. Falta bajar el modelo una vez.")
+                    OutlinedButton(enabled = !running, onClick = {
+                        job = scope.launch {
+                            try {
+                                NanoEngine.download { message = it }
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                message = NanoFailure.from(e).userMessage()
+                            } catch (e: LinkageError) {
+                                message = NanoFailure.from(e).userMessage()
+                            } finally {
+                                try {
+                                    nanoStatus = NanoEngine.status()
+                                } finally {
+                                    job = null
+                                }
+                            }
+                        }
+                    }) { Text("Descargar") }
+                }
+                if (engine == ScriptEngine.NANO && nanoStatus?.selectable != true) {
+                    Text("Consulta la disponibilidad y los detalles de Gemini Nano en Motores.")
                 }
                 if (engine != ScriptEngine.MANUAL && engine != ScriptEngine.NANO) {
                     Text("El tema se enviará al proveedor seleccionado y puede generar costos.")
@@ -257,7 +388,7 @@ internal fun GenerateDialog(
         },
         confirmButton = {
             TextButton(enabled = !running && topic.isNotBlank() && engine != ScriptEngine.MANUAL &&
-                (engine != ScriptEngine.NANO || nanoAvailable), onClick = {
+                (engine != ScriptEngine.NANO || nanoStatus?.state == FeatureStatus.AVAILABLE), onClick = {
                 job = scope.launch {
                     try {
                         val motor = if (engine == ScriptEngine.NANO) NanoEngine else CloudScript(engine, settings)

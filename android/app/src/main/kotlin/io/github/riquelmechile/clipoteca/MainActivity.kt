@@ -36,6 +36,7 @@ import java.util.Locale
 
 @androidx.annotation.OptIn(UnstableApi::class)
 class MainActivity : ComponentActivity() {
+    private var resumeCount by mutableIntStateOf(0)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         RenderStore.initialize(applicationContext)
@@ -43,19 +44,20 @@ class MainActivity : ComponentActivity() {
         scheduleUpdateChecks(applicationContext)
         setContent {
             MaterialTheme {
-                Surface(Modifier.fillMaxSize()) { App() }
+                Surface(Modifier.fillMaxSize()) { App(resumeCount) }
             }
         }
     }
 
     override fun onResume() {
         super.onResume()
+        resumeCount++
         UpdateStore.check(applicationContext, manual = false)
     }
 }
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun App(){
+private fun App(resumeCount: Int){
     val context=LocalContext.current
     val state by RenderStore.state.collectAsState()
     val inputs by RenderStore.inputs.collectAsState()
@@ -105,6 +107,9 @@ private fun App(){
             launch(request)
         } else consent = request
     }
+    LaunchedEffect(tab, resumeCount) {
+        if (tab == "Guion" && engines.scriptDefault() == ScriptEngine.NANO) NanoEngine.warmup()
+    }
     LaunchedEffect(state.running, state.movie, state.benchmark) {
         if (state.running) tab = "Render"
         else if (state.movie != null || state.benchmark != null) tab = "Resultado"
@@ -129,7 +134,7 @@ private fun App(){
         Spacer(Modifier.height(12.dp))
         when(tab){
             "Motores" -> Box(Modifier.weight(1f)) {
-                EnginesPanel(engines, canRender) { voiceEngine = engines.voiceDefault() }
+                EnginesPanel(engines, canRender, resumeCount) { voiceEngine = engines.voiceDefault() }
             }
             "Guion" -> BoxWithConstraints(Modifier.weight(1f)) {
                 val columns = if (maxWidth >= 1080.dp) 3 else if (maxWidth >= 720.dp) 2 else 1
