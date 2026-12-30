@@ -13,15 +13,23 @@ class AppVideoTest {
     @Test fun limits() {
         assertFailsWith<IllegalArgumentException> { script(1).validate() }
         script(1).validateApp()
-        script(80).validateApp()
-        assertFailsWith<IllegalArgumentException> { script(81).validateApp() }
+        script(AppVideo.MAX_SCENES).validateApp()
+        assertFailsWith<IllegalArgumentException> { script(AppVideo.MAX_SCENES + 1).validateApp() }
         val s = script(20).copy(scenes = AppVideo.position(script(20).scenes))
         assertEquals("intro", s.scenes.first().type)
         assertEquals("outro", s.scenes.last().type)
         assertEquals("intro", AppVideo.position(script(1).scenes).single().type)
         assertTrue(Timeline.buildApp(s, List(20) { 5.0 }).sumOf { it.length } > 60)
         assertFailsWith<IllegalArgumentException> { Timeline.build(s, List(20) { 5.0 }) }
-        assertFailsWith<IllegalArgumentException> { Timeline.buildApp(s, List(20) { 20.0 }) }
+        assertFailsWith<IllegalArgumentException> { Timeline.buildApp(s, List(20) { AppVideo.MAX_SECONDS }) }
+    }
+
+    @Test fun storageBudget() {
+        val format = VideoFormat.VERTICAL
+        val bytes = AppVideo.requiredBytes(600.0, format, false)
+        assertEquals(600.0, AppVideo.availableSeconds(bytes, format, false), 0.001)
+        assertEquals(0.0, AppVideo.availableSeconds(0, format, false))
+        assertEquals(AppVideo.MAX_SECONDS, AppVideo.availableSeconds(Long.MAX_VALUE, format, false))
     }
 
     @Test fun formats() {

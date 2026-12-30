@@ -70,14 +70,17 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
             val script = req.script()
             val cacheKey = renderKey(req, context)
             val cached = LastRenderCache.find(context, cacheKey, req.replaceScene != null)
+            val visuals = visualKeys(req)
             val format = VideoFormat.of(script.aspect)
             val model = VoiceModel(context)
             val estimated = AppVideo.estimate(script).sum()
-            require(estimated <= AppVideo.MAX_SECONDS) { "Duración estimada superior a 5 minutos" }
+            require(estimated <= AppVideo.MAX_SECONDS) { "Duración estimada superior a 30 minutos" }
+            val initialSpace = StatFs(dir.path).availableBytes
+            val modelMissing = !model.ready() && !req.allowSilence && req.voiceEngine != "ELEVEN"
             fun space(seconds: Double) {
-                require(StatFs(dir.path).availableBytes >=
-                    AppVideo.requiredBytes(seconds, format, !model.ready() && !req.allowSilence && req.voiceEngine != "ELEVEN")) {
-                    "Espacio insuficiente para preparar y guardar el video"
+                val missing = AppVideo.requiredBytes(seconds, format, modelMissing) - initialSpace
+                require(missing <= 0) {
+                    "Espacio insuficiente: faltan ${(missing + 1048575) / 1048576} MiB"
                 }
             }
             space(estimated)
@@ -93,6 +96,18 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
                     thermalStages[label] = max(thermalStages[label] ?: 0, it)
                     if (it >= PowerManager.THERMAL_STATUS_SEVERE) hot = true
                 }
+            }
+            suspend fun coolBetweenScenes(fraction: Float) {
+                if ((thermal() ?: 0) < PowerManager.THERMAL_STATUS_SEVERE) return
+                val begin = clock.begin()
+                val deadline = SystemClock.elapsedRealtime() + 180_000
+                while ((thermal() ?: 0) >= PowerManager.THERMAL_STATUS_SEVERE &&
+                    SystemClock.elapsedRealtime() < deadline) {
+                    stage("Pausa por temperatura severa · hasta 3 minutos", fraction)
+                    delay(1000)
+                }
+                end("pausa_termica", begin)
+                hot = (thermal() ?: 0) >= PowerManager.THERMAL_STATUS_SEVERE
             }
             suspend fun prepareAudio(): CachedAudio {
             val loadStart = clock.begin()
@@ -115,6 +130,7 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
                 withContext(Dispatchers.Default) {
                     script.scenes.mapIndexed { i, scene ->
                         currentCoroutineContext().ensureActive()
+                        if (i > 0) coolBetweenScenes(0.16f + 0.13f * i / script.scenes.size)
                         progress("Voz · Escena ${i + 1} de ${script.scenes.size}",
                             0.16f + 0.13f * i / script.scenes.size)
                         val begin = System.nanoTime()
@@ -205,11 +221,13 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
                 withContext(Dispatchers.IO) { File(cached.dir, "voice.mp4").copyTo(audio) }
                 cached.audio
             } else prepareAudio()
-            val cuts = audioData.cuts
+            val cuts = audioData.cuts.mapIndexed { index, cut -> cut.copy(scene = script.scenes[index]) }
             val total = cuts.sumOf { it.length }
             space(total)
             val used = mutableSetOf<String>()
-            val pool = ClipPool(context, EngineSettings(context))
+            val pool = ClipPool(context, EngineSettings(context)) { source ->
+                progress("Buscando en $source", 0.43f)
+            }
             val credits = linkedMapOf<String, ClipCredit>()
             val video = mutableListOf<EditedMediaItem>()
             val sceneResults = mutableListOf<SceneResult>()
@@ -217,7 +235,9 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
             var reusedScenes = 0
             for ((i, cut) in cuts.withIndex()) {
                 currentCoroutineContext().ensureActive()
+                if (i > 0) coolBetweenScenes(0.43f + 0.33f * i / cuts.size)
                 val input = req.inputs[i]
+                pool.beginScene()
                 val image = input.source == Source.FOTO
                 val lengthMs = (cut.length * 1000).roundToLong()
                 var offsetMs = 0L
@@ -227,6 +247,7 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
                 val prior = cached?.scenes?.firstOrNull { it.id == input.scene.id }
                 val priorParts = cached?.parts.orEmpty().filter { it.scene == input.scene.id }
                 if (cached != null && prior != null && input.scene.id != req.replaceScene &&
+                    cached.visualKeys[input.scene.id] == visuals[input.scene.id] &&
                     prior.clips.all { RenderReuse.allowed(it.credit, input.excluded) } &&
                     priorParts.isNotEmpty()) {
                     for (part in priorParts) {
@@ -261,7 +282,8 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
                         previous = selected
                         selected.file
                     } else {
-                        File(OwnMedia(context, input, dir, format).resolve(input.search))
+                        if (input.source == Source.VIDEO) null
+                        else File(OwnMedia(context, input, dir, format).resolve(input.search))
                     }
                     end(if (input.source == Source.BIBLIOTECA) "descarga_clips" else "lectura_local", mediaStart)
                     val prep = clock.begin()
@@ -270,11 +292,22 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
                         require(seconds.isFinite() && seconds >= 0) { "Segundo inicial inválido" }
                         (seconds * 1000).roundToLong()
                     } else if (input.source == Source.BIBLIOTECA) {
-                        RenderReuse.archiveStart(withContext(Dispatchers.IO) { durationMs(path) }, remaining)
+                        RenderReuse.archiveStart(withContext(Dispatchers.IO) { durationMs(requireNotNull(path)) }, remaining)
                     } else 0L
-                    val media = MediaItem.Builder().setUri(Uri.fromFile(path))
+                    val mediaUri = if (input.source == Source.VIDEO) requireNotNull(input.uri)
+                    else Uri.fromFile(requireNotNull(path))
+                    val media = MediaItem.Builder().setUri(mediaUri)
                     val ms = if (image) remaining else {
-                        val available = withContext(Dispatchers.IO) { durationMs(path) } - begin
+                        val available = withContext(Dispatchers.IO) {
+                            try {
+                                if (input.source == Source.VIDEO) durationMs(context, mediaUri)
+                                else durationMs(requireNotNull(path))
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (_: Exception) {
+                                throw IllegalArgumentException("Escena ${i + 1}: no se pudo leer el video")
+                            }
+                        } - begin
                         if (input.source == Source.VIDEO) {
                             require(available >= remaining) {
                                 "Escena ${i + 1}: video propio corto; acorta la narración o elige otro"
@@ -304,8 +337,17 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
                     if (image) edited.setDurationUs(ms * 1000)
                     val intermediate = File(dir, "prepared-$i-$offsetMs.mp4")
                     val sequence = EditedMediaItemSequence.withVideoFrom(listOf(edited.build()))
-                    export(Composition.Builder(listOf(sequence)).build(), intermediate)
-                    if (input.source != Source.BIBLIOTECA) path.delete()
+                    try {
+                        export(Composition.Builder(listOf(sequence)).build(), intermediate, format)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        if (input.source != Source.BIBLIOTECA) {
+                            throw IllegalArgumentException("Escena ${i + 1}: el teléfono no pudo decodificar el medio", e)
+                        }
+                        throw e
+                    }
+                    if (image) path?.delete()
                     val overlay = OverlayEffect(listOf(SceneOverlay(cut, offsetMs / 1000.0)))
                     video += EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(intermediate)))
                         .setRemoveAudio(true).setFrameRate(30)
@@ -344,13 +386,16 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
                 requireNotNull(context.getSystemService(ActivityManager::class.java)).getMemoryInfo(it)
             }
             val seconds = clock.snapshot().toMutableMap()
-            listOf("descarga_clips", "lectura_local").forEach { seconds.putIfAbsent(it, 0.0) }
+            listOf("descarga_clips", "lectura_local", "pausa_termica").forEach { seconds.putIfAbsent(it, 0.0) }
             val measurement = Measurement(seconds, Build.MODEL, Build.VERSION.RELEASE, ram.totalMem,
                 initial, thermal(), output.length(), audioData.label, audioData.level, audioData.peak, audioData.timings,
                 script.aspect, cuts.size, total, reusedScenes, thermalStages, req.settings.scriptEngine,
-                credits.values.toList(), sceneResults, pool.warnings.toList())
+                credits.values.toList(), sceneResults, pool.warnings.toList(),
+                publicationText(script.title, credits.values.toList()))
             withContext(Dispatchers.IO) {
-                LastRenderCache.store(context, dir, cacheKey, audioData, prepared, sceneResults)
+                if (StatFs(dir.path).availableBytes > 64L * 1024 * 1024) {
+                    LastRenderCache.store(context, dir, cacheKey, audioData, prepared, sceneResults, visuals)
+                }
             }
             return uri to measurement
         } finally {

@@ -12,7 +12,7 @@ object Timeline {
     }
     fun build(script: Script, durations: List<Double>): List<Cut> = buildFor(script, durations, 60.0)
 
-    fun buildApp(script: Script, durations: List<Double>): List<Cut> = buildFor(script, durations, 300.0)
+    fun buildApp(script: Script, durations: List<Double>): List<Cut> = buildFor(script, durations, AppVideo.MAX_SECONDS)
 
     private fun buildFor(script: Script, durations: List<Double>, limit: Double): List<Cut> {
         require(durations.size == script.scenes.size)

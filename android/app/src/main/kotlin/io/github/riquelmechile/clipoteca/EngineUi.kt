@@ -239,7 +239,7 @@ internal fun GenerateDialog(
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (replacing) Text("Al generar correctamente se reemplazará el guion actual.")
                 OutlinedTextField(topic, { topic = it.take(1000) }, label = { Text("Tema") }, enabled = !running)
-                Choice("Duración", listOf("30 s", "1 min", "2 min", "3 min", "5 min"), duration, !running) {
+                Choice("Duración", listOf("30 s", "1 min", "2 min", "3 min", "5 min", "10 min", "15 min", "30 min"), duration, !running) {
                     duration = it
                 }
                 Choice("Formato", VideoFormat.entries.map { it.aspect }, format, !running) { format = it }

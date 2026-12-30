@@ -55,7 +55,8 @@ data class Measurement(val seconds:Map<String,Double>,val model:String,val andro
                        val scriptEngine: String = "Sin IA",
                        val credits: List<ClipCredit> = emptyList(),
                        val scenes: List<SceneResult> = emptyList(),
-                       val warnings: List<String> = emptyList())
+                       val warnings: List<String> = emptyList(),
+                       val description: String = "")
 data class RenderState(val stage:String="", val running:Boolean=false,val progress:Float=0f,
                        val error:String?=null,val movie:Uri?=null,val measurement: Measurement? = null, val benchmark: VoiceBenchmark? = null)
 object RenderStore {

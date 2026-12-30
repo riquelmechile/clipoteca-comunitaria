@@ -148,7 +148,8 @@ internal class PixabaySource(context: Context, key: String) : StockSource(contex
 
 internal data class ResolvedClip(val file: File, val credit: ClipCredit)
 
-internal class ClipPool(private val context: Context, settings: EngineSettings) {
+internal class ClipPool(private val context: Context, settings: EngineSettings,
+    private val progress: (String) -> Unit = {}) {
     private val mode = settings.clipMode()
     private val library = Library(context)
     val warnings = linkedSetOf<String>()
@@ -165,6 +166,15 @@ internal class ClipPool(private val context: Context, settings: EngineSettings) 
         }
     }
     private val memory = mutableMapOf<Triple<String, String, String>, List<StockClip>>()
+
+    private val hydrated = mutableMapOf<String, StockClip>()
+    private val candidatesByBank = mutableMapOf<String, MutableSet<String>>()
+    private var deadline = 0L
+
+    fun beginScene() {
+        candidatesByBank.clear()
+        deadline = android.os.SystemClock.elapsedRealtime() + 60_000
+    }
 
     suspend fun resolve(
         queries: List<String>,
@@ -204,6 +214,11 @@ internal class ClipPool(private val context: Context, settings: EngineSettings) 
             val orientations = listOf(orientation, "landscape").distinct()
             val attempted = mutableSetOf<String>()
             for (size in sizes) for (bank in banks) for (direction in orientations) for (term in phrases.distinct()) {
+                if (android.os.SystemClock.elapsedRealtime() >= deadline) {
+                    warnings += "Presupuesto de búsqueda agotado para $scene"
+                    return null
+                }
+                progress(bank.name)
                 val candidates = try {
                     val cacheKey = Triple(bank.name, term, bank.cacheOrientation(direction))
                     memory[cacheKey] ?: bank.search(term, direction).also { memory[cacheKey] = it }
@@ -222,8 +237,14 @@ internal class ClipPool(private val context: Context, settings: EngineSettings) 
                     if (!RenderReuse.allowed(candidate.credit, excluded)) continue
                     if (!allowRepeat && candidate.credit.key in used) continue
                     if (candidate.seconds > 0 && candidate.seconds * 1000 < size) continue
+                    val seen = candidatesByBank.getOrPut(bank.name) { mutableSetOf() }
+                    if (candidate.credit.key !in seen && seen.size >= 4) continue
+                    seen.add(candidate.credit.key)
+                    if (android.os.SystemClock.elapsedRealtime() >= deadline) return null
                     val clip = try {
-                        bank.hydrate(candidate)
+                        hydrated[candidate.credit.key] ?: bank.hydrate(candidate).also {
+                            hydrated[candidate.credit.key] = it
+                        }
                     } catch (e: CancellationException) {
                         throw e
                     } catch (_: Exception) {
@@ -232,6 +253,7 @@ internal class ClipPool(private val context: Context, settings: EngineSettings) 
                     }
                     val file = StockClips.choose(clip.files, direction) ?: continue
                     if (!attempted.add(file.url)) continue
+                    if (android.os.SystemClock.elapsedRealtime() >= deadline) return null
                     val local = File.createTempFile("stock-", ".mp4", dir)
                     var success = false
                     try {

@@ -18,7 +18,6 @@ internal const val MODEL_SHA = "82fa96f91c4ef8abaae3a14a3f4153facf88bed821d1f733
 internal const val MODEL_SIZE = 128774318L
 internal const val MODEL_URL = "https://github.com/riquelmechile/clipoteca-comunitaria/releases/download/models-v1/sherpa-onnx-supertonic-3-tts-int8-2026-05-11.tar.bz2"
 private const val VIDEO_LIMIT=100L*1024*1024
-private const val PHOTO_LIMIT=10L*1024*1024
 
 internal fun hash(s:String)=MessageDigest.getInstance("SHA-256").digest(s.toByteArray()).joinToString(""){"%02x".format(it)}
 internal suspend fun copyBounded(
@@ -239,22 +238,30 @@ class OwnMedia(
     override val capabilities=Capabilities(false,false,false)
     override suspend fun resolve(query:String):String=withContext(Dispatchers.IO) {
         val uri=requireNotNull(input.uri){"Selecciona medio propio"}
-        val raw=File.createTempFile("own-",".bin",dir)
-        try {
-            context.contentResolver.openInputStream(uri)?.use { i->raw.outputStream().use { copyBounded(i,it,if(input.source==Source.FOTO)PHOTO_LIMIT else VIDEO_LIMIT) } }
-                ?: error("No se pudo leer medio")
-            if(input.source!=Source.FOTO) { val video=File(dir,raw.name+".mp4");require(raw.renameTo(video));video.absolutePath }
-            else cleanPhoto(raw, dir, input.framing, format).absolutePath
-        } finally { raw.delete() }
+        if (input.source == Source.VIDEO) uri.toString()
+        else cleanPhoto(context, uri, dir, input.framing, format).absolutePath
     }
 }
-private fun cleanPhoto(raw: File, dir: File, framing: String, format: VideoFormat): File {
-    val opts=BitmapFactory.Options().apply{inJustDecodeBounds=true}
-    BitmapFactory.decodeFile(raw.path,opts)
-    require(opts.outWidth>0 && opts.outHeight>0 && opts.outWidth.toLong()*opts.outHeight<=24_000_000 && minOf(opts.outWidth,opts.outHeight)>=360){"Foto fuera de límites"}
-    require(opts.outMimeType in listOf("image/jpeg","image/png","image/webp")){"Usa JPEG, PNG o WebP"}
-    val photo=BitmapFactory.decodeFile(raw.path) ?: error("Foto ilegible")
-    val exif=ExifInterface(raw)
+
+private fun cleanPhoto(context: Context, uri: Uri, dir: File, framing: String, format: VideoFormat): File {
+    val resolver = context.contentResolver
+    val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
+    require(opts.outWidth > 0 && opts.outHeight > 0) { "Foto ilegible" }
+    val exif = resolver.openInputStream(uri)?.use { ExifInterface(it) } ?: error("Foto ilegible")
+    val swapped = exif.rotationDegrees % 180 != 0
+    val originalWidth = if (swapped) opts.outHeight else opts.outWidth
+    val originalHeight = if (swapped) opts.outWidth else opts.outHeight
+    val scale = Motion.framing(originalWidth, originalHeight, format.photoWidth, format.photoHeight, framing)
+    var sample = 1
+    while (sample < (1 shl 29) &&
+        (originalWidth.toLong() / sample * (originalHeight / sample) > 12_000_000L ||
+            scale * sample * 2 <= 1.0)) {
+        sample *= 2
+    }
+    val photo = resolver.openInputStream(uri)?.use {
+        BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample })
+    } ?: error("Foto ilegible")
     val matrix=Matrix().apply { if(exif.isFlipped)postScale(-1f,1f);postRotate(exif.rotationDegrees.toFloat()) }
     val rotated=Bitmap.createBitmap(photo,0,0,photo.width,photo.height,matrix,true)
     // Conserva resolución para el zoom máximo sin ampliar la foto original.
@@ -277,4 +284,15 @@ internal fun durationMs(file:File):Long {
     val retriever=MediaMetadataRetriever()
     return try { retriever.setDataSource(file.path);retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: error("Duración ilegible") }
     finally { retriever.release() }
+}
+
+internal fun durationMs(context: Context, uri: Uri): Long {
+    val retriever = MediaMetadataRetriever()
+    return try {
+        retriever.setDataSource(context, uri)
+        retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
+            ?: error("Duración ilegible")
+    } finally {
+        retriever.release()
+    }
 }

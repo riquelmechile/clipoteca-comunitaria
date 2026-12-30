@@ -30,8 +30,15 @@ internal fun renderKey(req: Request, context: Context): String {
         settings.get("ELEVEN", "voice") + ":" + settings.get("ELEVEN", "model")
     } else VoiceModel(context).ready().toString()
     return RenderReuse.fingerprint(
-        req.copy(inputs = req.inputs.map { it.copy(excluded = emptySet()) }, replaceScene = null).toString(),
+        req.inputs.map { listOf(it.scene.id, it.scene.say, it.scene.caption) }.toString(),
+        req.settings.music.toString(), req.settings.voice.toString(), req.voiceEngine, req.allowSilence.toString(),
         voice,
+    )
+}
+
+internal fun visualKeys(req: Request): Map<String, String> = req.inputs.associate { input ->
+    input.scene.id to RenderReuse.fingerprint(
+        input.copy(excluded = emptySet()).toString(), input.excluded.sorted().toString(), req.settings.aspect,
     )
 }
 
@@ -42,6 +49,7 @@ internal data class LastRender(
     val parts: List<CachedPart>,
     val scenes: List<SceneResult>,
     val fingerprints: Map<String, String>,
+    val visualKeys: Map<String, String>,
 )
 
 internal object LastRenderCache {
@@ -73,7 +81,7 @@ internal object LastRenderCache {
 
     fun store(
         context: Context, source: File, key: String, audio: CachedAudio,
-        parts: List<CachedPart>, scenes: List<SceneResult>,
+        parts: List<CachedPart>, scenes: List<SceneResult>, visualKeys: Map<String, String>,
     ) {
         val target = directory(context)
         val keep = parts.map { it.name }.toSet() + "voice.mp4"
@@ -81,7 +89,7 @@ internal object LastRenderCache {
         last = null
         target.deleteRecursively()
         if (source.renameTo(target)) {
-            last = LastRender(target, key, audio, parts, scenes, parts.associate { it.name to it.fingerprint })
+            last = LastRender(target, key, audio, parts, scenes, parts.associate { it.name to it.fingerprint }, visualKeys)
         }
     }
 }

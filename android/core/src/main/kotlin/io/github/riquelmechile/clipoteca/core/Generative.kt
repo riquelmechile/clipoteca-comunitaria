@@ -13,7 +13,7 @@ object GenerativeScript {
         "Título de 2 a 5 palabras, narración en español neutro de 12 a 28 palabras, sin emojis ni marcas. " +
         "es y en: 1 a 3 sustantivos concretos visuales de una sola palabra cada uno, en su idioma."
 
-    fun count(seconds: Int): Int = (seconds / 7.0).roundToInt().coerceIn(3, 80)
+    fun count(seconds: Int): Int = (seconds / 7.0).roundToInt().coerceIn(3, AppVideo.MAX_SCENES)
 
     private fun words(text: String) = text.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
 

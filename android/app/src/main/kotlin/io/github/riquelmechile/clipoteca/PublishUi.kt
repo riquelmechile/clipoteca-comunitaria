@@ -1,0 +1,110 @@
+package io.github.riquelmechile.clipoteca
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import io.github.riquelmechile.clipoteca.core.ClipCredit
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+
+internal fun publicationText(title: String, credits: List<ClipCredit>): String =
+    listOf(title, credits.distinctBy { it.key }.joinToString("\n") {
+        listOf(it.source, it.author, it.license, it.origin).filter(String::isNotBlank).joinToString(" · ")
+    }).filter(String::isNotBlank).joinToString("\n\n")
+
+@Composable
+internal fun PublishPanel(
+    movie: Uri, measurement: Measurement, settings: EngineSettings,
+    change: (String) -> Unit, notice: (String) -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var busy by remember(movie) { mutableStateOf(false) }
+    var description by remember(movie) { mutableStateOf(
+        context.getSharedPreferences("publication", Context.MODE_PRIVATE)
+            .getString(movie.toString(), measurement.description) ?: measurement.description
+    ) }
+    val motor = settings.scriptDefault()
+    var nanoAvailable by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { nanoAvailable = runCatching { NanoEngine.status() == 3 }.getOrDefault(false) }
+    val configured = motor != ScriptEngine.MANUAL &&
+        if (motor == ScriptEngine.NANO) nanoAvailable else runCatching {
+            settings.key(motor.name).isNotBlank()
+        }.getOrDefault(false)
+    val targets = remember(movie) {
+        listOf(
+            "TikTok" to listOf("com.zhiliaoapp.musically", "com.ss.android.ugc.trill"),
+            "Instagram" to listOf("com.instagram.android"),
+            "YouTube" to listOf("com.google.android.youtube"),
+            "Facebook" to listOf("com.facebook.katana"),
+            "X" to listOf("com.twitter.android"),
+            "WhatsApp" to listOf("com.whatsapp")
+        ).mapNotNull { (name, packages) ->
+            packages.firstOrNull { pkg ->
+                runCatching { context.packageManager.getPackageInfo(pkg, 0) }.isSuccess
+            }?.let { name to it }
+        }
+    }
+    fun update(text: String) {
+        description = text
+        change(text)
+    }
+    fun shareTo(pkg: String?) {
+        val send = Intent(Intent.ACTION_SEND).setType("video/mp4").apply {
+            putExtra(Intent.EXTRA_STREAM, movie)
+            putExtra(Intent.EXTRA_TEXT, description)
+            clipData = ClipData.newRawUri("Video Clipoteca", movie)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            if (pkg != null) setPackage(pkg)
+        }
+        try {
+            if (pkg != null) {
+                context.getSystemService(ClipboardManager::class.java)
+                    ?.setPrimaryClip(ClipData.newPlainText("Descripción", description))
+            }
+            context.startActivity(if (pkg == null) Intent.createChooser(send, "Publicar video") else send)
+            if (pkg != null) android.widget.Toast.makeText(context,
+                "Descripción copiada: pégala al publicar", android.widget.Toast.LENGTH_LONG).show()
+        } catch (_: Exception) {
+            notice("La aplicación no acepta el video. Prueba Otras apps.")
+        }
+    }
+    Text("Publicar", style = MaterialTheme.typography.titleLarge)
+    OutlinedTextField(description, { update(it) }, label = { Text("Descripción para publicar") },
+        modifier = Modifier.fillMaxWidth(), minLines = 3, maxLines = 8)
+    if (configured) OutlinedButton(enabled = !busy, onClick = {
+        scope.launch {
+            busy = true
+            try {
+                val engine = if (motor == ScriptEngine.NANO) NanoEngine else CloudScript(motor, settings)
+                val title = RenderStore.lastRequest?.settings?.title.orEmpty()
+                val generated = engine.generate(
+                    "Escribe en español una descripción breve para publicar un video y hasta 8 hashtags.",
+                    title
+                ).take(1600)
+                val regex = Regex("#[\\p{L}\\p{N}_]+")
+                val tags = regex.findAll(generated).map { it.value }.distinct().take(8).toList()
+                val body = regex.replace(generated, "").trim()
+                update(listOf(title, body, tags.joinToString(" "),
+                    publicationText("", measurement.credits)).filter(String::isNotBlank).joinToString("\n\n"))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                notice("No se pudo crear la descripción con IA")
+            } finally {
+                busy = false
+            }
+        }
+    }) { Text("Crear descripción con IA") }
+    targets.forEach { (name, pkg) ->
+        OutlinedButton(onClick = { shareTo(pkg) }) { Text(name) }
+    }
+    OutlinedButton(onClick = { shareTo(null) }) { Text("Otras apps") }
+}

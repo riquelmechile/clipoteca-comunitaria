@@ -31,7 +31,7 @@ data class StockClip(
 )
 
 object StockClips {
-    const val MAX_BYTES = 120L * 1024 * 1024
+    const val MAX_BYTES = 300L * 1024 * 1024
 
     fun orientation(format: VideoFormat): String = when (format) {
         VideoFormat.VERTICAL -> "portrait"

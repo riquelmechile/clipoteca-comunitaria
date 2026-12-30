@@ -17,13 +17,17 @@ import kotlinx.coroutines.withContext
 
 @Composable
 internal fun ScenesPanel(
-    movie: Uri, scenes: List<SceneResult>, enabled: Boolean, replace: (SceneResult) -> Unit,
+    movie: Uri, scenes: List<SceneResult>, enabled: Boolean,
+    own: (SceneResult, Uri) -> Unit, replace: (SceneResult) -> Unit,
 ) {
     if (scenes.isEmpty()) return
     val context = LocalContext.current
     Text("Escenas", style = MaterialTheme.typography.titleLarge)
     for (scene in scenes) {
         key(movie, scene.id) {
+            val picker = androidx.activity.compose.rememberLauncherForActivityResult(
+                androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia()
+            ) { uri -> if (uri != null) own(scene, uri) }
             val thumbnail by produceState<Bitmap?>(null, movie, scene) {
                 value = withContext(Dispatchers.IO) {
                     val retriever = MediaMetadataRetriever()
@@ -53,7 +57,15 @@ internal fun ScenesPanel(
                     }
                     if (scene.replaceable) {
                         OutlinedButton(enabled = enabled, onClick = { replace(scene) }) { Text("Cambiar clip") }
-                    } else Text("Medio propio")
+                    } else {
+                        OutlinedButton(enabled = enabled, onClick = { replace(scene) }) {
+                            Text("Volver a buscar clip")
+                        }
+                    }
+                    OutlinedButton(enabled = enabled, onClick = {
+                        picker.launch(androidx.activity.result.PickVisualMediaRequest(
+                            androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+                    }) { Text(if (scene.replaceable) "Usar foto o video mío" else "Cambiar medio") }
                 }
             }
         }

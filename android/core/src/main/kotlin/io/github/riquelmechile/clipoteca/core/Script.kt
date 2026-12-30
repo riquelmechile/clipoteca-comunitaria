@@ -21,7 +21,7 @@ import kotlinx.serialization.json.Json
 ) {
     fun validate(): Script = validateFor(3..12)
 
-    fun validateApp(): Script = validateFor(1..80)
+    fun validateApp(): Script = validateFor(1..AppVideo.MAX_SCENES)
 
     private fun validateFor(count: IntRange): Script {
         require(title.length in 1..120 && aspect in listOf("9:16", "16:9", "1:1") && language == "es") {

@@ -70,6 +70,9 @@ private fun App(){
     var generate by remember { mutableStateOf(false) }
     val draft = Request(inputs, settings = settings, voiceEngine = voiceEngine.name)
     val estimated = AppVideo.estimate(draft.rawScript())
+    val format = VideoFormat.of(settings.aspect)
+    val available = AppVideo.availableSeconds(android.os.StatFs(context.cacheDir.path).availableBytes,
+        format, !VoiceModel(context).ready() && voiceEngine != VoiceEngine.ELEVEN)
     fun saveInputs(next: List<Input>) {
         RenderStore.inputs.value = next
         RenderStore.save(context)
@@ -157,8 +160,12 @@ private fun App(){
                                 saveSettings(settings.copy(voice = settings.voice.copy(speed = it.toDouble().coerceIn(0.8, 1.5))))
                             }, valueRange = 0.8f..1.5f, steps = 6, enabled = canRender)
                             Text("Duración estimada: ${format(estimated.sum())} s · ${inputs.size} escenas")
+                            Text("Con el espacio libre de este teléfono: hasta ${(available / 60).toInt()} min")
+                            if (estimated.sum() > AppVideo.TESTED_SECONDS) {
+                                Text("Sobre 5 minutos no está probado: puede tardar y calentar el teléfono")
+                            }
                             if (estimated.sum() > AppVideo.MAX_SECONDS) {
-                                Text("Supera 5 minutos. Acorta el guion.", color = MaterialTheme.colorScheme.error)
+                                Text("Supera 30 minutos. Acorta el guion.", color = MaterialTheme.colorScheme.error)
                             }
                             OutlinedButton(enabled = canRender, onClick = { generate = true }) {
                                 Text("Crear con IA")
@@ -251,8 +258,35 @@ private fun App(){
                     Text("Motor de guion: " + m.scriptEngine)
                     Text("Motor de voz: " + m.voice)
                     state.movie?.let { movie ->
+                        PublishPanel(movie, m, engines, { text ->
+                            RenderStore.state.value = RenderStore.state.value.copy(
+                                measurement = m.copy(description = text))
+                            context.getSharedPreferences("publication", Context.MODE_PRIVATE).edit()
+                                .putString(movie.toString(), text).apply()
+                        }, { notice = it })
                         val last = RenderStore.lastRequest
-                        ScenesPanel(movie, m.scenes, canRender && last != null) { scene ->
+                        ScenesPanel(movie, m.scenes, canRender && last != null, own = { scene, uri ->
+                            if (last == null || last.inputs != inputs || last.settings != settings) {
+                                notice = "El guion cambió. Renderiza el borrador antes de cambiar un medio."
+                            } else {
+                                val type = context.contentResolver.getType(uri)
+                                if (type?.startsWith("image/") != true && type?.startsWith("video/") != true) {
+                                    notice = "No se reconoce la foto o video"
+                                } else {
+                                    runCatching {
+                                        context.contentResolver.takePersistableUriPermission(
+                                            uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                    }
+                                    val source = if (type.startsWith("image/")) Source.FOTO else Source.VIDEO
+                                    val next = inputs.map { input ->
+                                        if (input.scene.id == scene.id) input.copy(source = source, uri = uri,
+                                            start = "0", excluded = emptySet()) else input
+                                    }
+                                    saveInputs(next)
+                                    launch(last.copy(inputs = next, replaceScene = scene.id))
+                                }
+                            }
+                        }) { scene ->
                             val original = last ?: return@ScenesPanel
                             if (original.inputs.map { it.copy(excluded = emptySet()) } !=
                                 inputs.map { it.copy(excluded = emptySet()) } || original.settings != settings) {
@@ -260,8 +294,12 @@ private fun App(){
                                 return@ScenesPanel
                             }
                             val next = inputs.map { input ->
-                                if (input.scene.id == scene.id) input.copy(
-                                    excluded = RenderReuse.discard(input.excluded, scene.clips)) else input
+                                if (input.scene.id == scene.id) {
+                                    if (input.source != Source.BIBLIOTECA) input.copy(source = Source.BIBLIOTECA,
+                                        uri = null, excluded = emptySet(), search = input.search.ifBlank {
+                                            input.scene.title.ifBlank { "paisaje" }
+                                        }) else input.copy(excluded = RenderReuse.discard(input.excluded, scene.clips))
+                                } else input
                             }
                             saveInputs(next)
                             launch(original.copy(inputs = next, replaceScene = scene.id))
@@ -492,6 +530,7 @@ private fun share(context: Context, m: Measurement) {
         }
         put("reused_scenes", m.reusedScenes)
         put("thermal_stages", buildJsonObject { m.thermalStages.forEach { (key, value) -> put(key, value) } })
+        put("description", m.description)
         put("voice", m.voice)
         put("script_engine", m.scriptEngine)
         putJsonArray("credits") {

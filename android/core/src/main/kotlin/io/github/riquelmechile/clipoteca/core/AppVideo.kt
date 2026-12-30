@@ -14,11 +14,13 @@ enum class VideoFormat(val aspect: String, val width: Int, val height: Int, val 
     companion object {
         fun of(aspect: String): VideoFormat = entries.first { it.aspect == aspect }
     }
+
 }
 
 object AppVideo {
-    const val MAX_SCENES = 80
-    const val MAX_SECONDS = 300.0
+    const val MAX_SCENES = 400
+    const val MAX_SECONDS = 1800.0
+    const val TESTED_SECONDS = 300.0
     const val AUDIO_BITRATE = 96_000
 
     fun position(scenes: List<Scene>): List<Scene> = scenes.mapIndexed { i, scene ->
@@ -36,9 +38,14 @@ object AppVideo {
     }
 
     fun requiredBytes(seconds: Double, format: VideoFormat, modelMissing: Boolean): Long {
-        // Prepared video at an estimated 20 Mbps, two final copies, audio, current source and cache.
-        val perSecond = 20_000_000L / 8 + 2L * (format.bitrate + AUDIO_BITRATE) / 8 + 600_000
-        val reserve = (if (modelMissing) 960L else 320L) * 1024 * 1024
-        return (seconds * perSecond).toLong() + reserve
+        // Prepared segments, two final copies, optional cache, and file-backed PCM.
+        val perSecond = 4L * (format.bitrate + AUDIO_BITRATE) / 8 + 800_000
+        val reserve = (if (modelMissing) 960L else 640L) * 1024 * 1024
+        return ceil(seconds * perSecond).toLong() + reserve
+    }
+    fun availableSeconds(bytes: Long, format: VideoFormat, modelMissing: Boolean): Double {
+        val reserve = requiredBytes(0.0, format, modelMissing)
+        val perSecond = requiredBytes(1.0, format, modelMissing) - reserve
+        return ((bytes - reserve).coerceAtLeast(0) / perSecond.toDouble()).coerceAtMost(MAX_SECONDS)
     }
 }
