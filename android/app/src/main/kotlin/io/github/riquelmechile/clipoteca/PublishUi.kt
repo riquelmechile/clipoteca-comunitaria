@@ -8,6 +8,10 @@ import android.net.Uri
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import com.google.mlkit.genai.common.FeatureStatus
@@ -20,6 +24,7 @@ internal fun publicationText(title: String, credits: List<ClipCredit>): String =
         listOf(it.source, it.author, it.license, it.origin).filter(String::isNotBlank).joinToString(" · ")
     }).filter(String::isNotBlank).joinToString("\n\n")
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun PublishPanel(
     movie: Uri, measurement: Measurement, settings: EngineSettings,
@@ -68,10 +73,8 @@ internal fun PublishPanel(
             if (pkg != null) setPackage(pkg)
         }
         try {
-            if (pkg != null) {
-                context.getSystemService(ClipboardManager::class.java)
-                    ?.setPrimaryClip(ClipData.newPlainText("Descripción", description))
-            }
+            context.getSystemService(ClipboardManager::class.java)
+                ?.setPrimaryClip(ClipData.newPlainText("Descripción", description))
             context.startActivity(if (pkg == null) Intent.createChooser(send, "Publicar video") else send)
             if (pkg != null) android.widget.Toast.makeText(context,
                 "Descripción copiada: pégala al publicar", android.widget.Toast.LENGTH_LONG).show()
@@ -79,7 +82,17 @@ internal fun PublishPanel(
             notice("La aplicación no acepta el video. Prueba Otras apps.")
         }
     }
-    Text("Publicar", style = MaterialTheme.typography.titleLarge)
+    var editing by rememberSaveable { mutableStateOf(false) }
+    Text("Publicar en", style = MaterialTheme.typography.titleLarge)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        targets.forEach { (name, pkg) ->
+            OutlinedButton(onClick = { shareTo(pkg) }) { Text(name) }
+        }
+        OutlinedButton(onClick = { shareTo(null) }) { Text("Otras apps") }
+    }
+    Text("La descripción queda copiada para pegarla al publicar", color = Bruma)
+    TextButton(onClick = { editing = true }) { Text("Editar descripción") }
+    if (editing) ClipSheet("Descripción", { editing = false }) {
     OutlinedTextField(description, { update(it) }, label = { Text("Descripción para publicar") },
         modifier = Modifier.fillMaxWidth(), minLines = 3, maxLines = 8)
     if (configured) OutlinedButton(enabled = !busy, onClick = {
@@ -106,8 +119,5 @@ internal fun PublishPanel(
             }
         }
     }) { Text("Crear descripción con IA") }
-    targets.forEach { (name, pkg) ->
-        OutlinedButton(onClick = { shareTo(pkg) }) { Text(name) }
     }
-    OutlinedButton(onClick = { shareTo(null) }) { Text("Otras apps") }
 }

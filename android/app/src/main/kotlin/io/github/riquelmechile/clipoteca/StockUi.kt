@@ -8,6 +8,7 @@ import android.net.Uri
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -18,33 +19,66 @@ import io.github.riquelmechile.clipoteca.core.creditText
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun StockPanel(settings: EngineSettings, enabled: Boolean) {
+
     var mode by remember { mutableStateOf(settings.clipMode()) }
-    Choice("Fuentes", ClipMode.entries.map { it.label }, mode.label, enabled) { label ->
-        mode = ClipMode.entries.first { it.label == label }
-        settings.setClipMode(mode)
-    }
-    var wifi by remember { mutableStateOf(settings.get("stock", "wifiOnly", "true") == "true") }
-    Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-        Text("Fuentes externas solo con Wi-Fi", Modifier.weight(1f))
-        Switch(wifi, { wifi = it; settings.set("stock", "wifiOnly", it.toString()) }, enabled = enabled)
-    }
-    Text("Biblioteca de Clipoteca · sin clave")
-    for (spec in SourceSpec.entries) {
-        if (spec.requiresKey) StockCard(settings, spec, enabled)
-        else {
-            var active by remember(spec) { mutableStateOf(settings.sourceEnabled(spec)) }
-            Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(spec.label)
-                    Text(spec.description, style = MaterialTheme.typography.bodySmall)
-                }
-                Switch(active, { active = it; settings.set(spec.name, "enabled", it.toString()) },
-                    enabled = enabled)
-            }
+    var external by rememberSaveable { mutableStateOf(false) }
+    var selected by rememberSaveable { mutableStateOf<String?>(null) }
+    var revision by remember { mutableIntStateOf(0) }
+    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+        val modes = ClipMode.entries
+        modes.forEachIndexed { i, item ->
+            SegmentedButton(
+                selected = mode == item, enabled = enabled,
+                onClick = { mode = item; settings.setClipMode(item) },
+                shape = SegmentedButtonDefaults.itemShape(i, modes.size),
+                label = { Text(listOf("Biblioteca", "Biblioteca y fuentes", "Fuentes")[i],
+                    style = MaterialTheme.typography.bodySmall) },
+                icon = {},
+            )
         }
     }
+    val count = remember(revision, external, selected) { SourceSpec.entries.count { settings.sourceEnabled(it) } }
+    SettingsRow("Fuentes externas", "$count de ${SourceSpec.entries.size} activas", count > 0) { external = true }
+    var wifi by remember { mutableStateOf(settings.get("stock", "wifiOnly", "true") == "true") }
+    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp),
+        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text("Solo con Wi-Fi")
+            Text("Con datos móviles, solo biblioteca", color = Bruma, style = MaterialTheme.typography.bodySmall)
+        }
+        Switch(wifi, { wifi = it; settings.set("stock", "wifiOnly", it.toString()) }, enabled = enabled)
+    }
+    HorizontalDivider(color = Marco)
+    if (external && selected == null) ClipSheet("Fuentes externas", { external = false }) {
+        Text("Biblioteca de Clipoteca, sin clave")
+        for (spec in SourceSpec.entries) {
+            var active by remember(spec) { mutableStateOf(settings.sourceEnabled(spec)) }
+            Row(Modifier.fillMaxWidth().heightIn(min = 56.dp),
+                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(spec.label, style = MaterialTheme.typography.titleMedium)
+                    Text(spec.description, style = MaterialTheme.typography.bodySmall, color = Bruma)
+                    if (spec.requiresKey) TextButton(onClick = { selected = spec.name }) { Text("Configurar clave") }
+                }
+                val hasKey = !spec.requiresKey ||
+                    runCatching { settings.key(spec.name).isNotBlank() }.getOrDefault(false)
+                Switch(active && hasKey, {
+                    active = it
+                    settings.set(spec.name, "enabled", it.toString())
+                    revision++
+                }, enabled = enabled && hasKey)
+            }
+            HorizontalDivider(color = Marco)
+        }
+    }
+    selected?.let { id ->
+        val spec = SourceSpec.valueOf(id)
+        ClipSheet(spec.label, { selected = null; revision++ }) { StockCard(settings, spec, enabled) }
+    }
+
 }
 
 @Composable
@@ -63,8 +97,7 @@ private fun StockCard(settings: EngineSettings, spec: SourceSpec, enabled: Boole
         input = ""
         suffix = settings.key(id).takeLast(4)
     }
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(label, style = MaterialTheme.typography.titleMedium)
             Text(spec.description)
             Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
@@ -120,7 +153,6 @@ private fun StockCard(settings: EngineSettings, spec: SourceSpec, enabled: Boole
                 }
             }) { Text("Probar") }
             Text(if (busy) "Consultando…" else status)
-        }
     }
 }
 
@@ -148,4 +180,3 @@ internal fun CreditsPanel(credits: List<ClipCredit>) {
         clipboard.setPrimaryClip(ClipData.newPlainText("Créditos del video", creditText(credits)))
     }) { Text("Copiar créditos") }
 }
-

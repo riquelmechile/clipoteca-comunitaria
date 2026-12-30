@@ -1,0 +1,322 @@
+package io.github.riquelmechile.clipoteca
+
+import android.content.*
+import android.net.Uri
+import android.os.*
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import io.github.riquelmechile.clipoteca.core.*
+import kotlinx.serialization.json.*
+import java.util.Locale
+
+import android.graphics.Bitmap
+import android.util.Size
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+@Composable
+internal fun ScriptScreen(
+    inputs: List<Input>, settings: DraftSettings, voiceEngine: VoiceEngine, estimated: List<Double>,
+    available: Double, enabled: Boolean, wide: Boolean, engines: EngineSettings, draft: Request,
+    saveInputs: (List<Input>) -> Unit, saveSettings: (DraftSettings) -> Unit,
+    changeVoice: (VoiceEngine) -> Unit, generate: () -> Unit, paste: () -> Unit,
+    render: (Request) -> Unit, notice: (String) -> Unit,
+) {
+    val context = LocalContext.current
+    var more by rememberSaveable { mutableStateOf(false) }
+    var editing by rememberSaveable { mutableStateOf<String?>(null) }
+    val total = estimated.sum()
+    val motor = engines.scriptDefault()
+    val settingsContent: @Composable () -> Unit = {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            OutlinedTextField(
+                settings.title, { saveSettings(settings.copy(title = it.take(120))) },
+                label = { Text("Título del video") }, enabled = enabled, modifier = Modifier.fillMaxWidth(),
+            )
+            Text("Formato", style = MaterialTheme.typography.titleLarge)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                listOf("Vertical" to "9:16", "Horizontal" to "16:9", "Cuadrado" to "1:1").forEach { (name, aspect) ->
+                    val selected = settings.aspect == aspect
+                    FilterChip(
+                        selected = selected, enabled = enabled,
+                        onClick = { saveSettings(settings.copy(aspect = aspect)) },
+                        label = {
+                            Column(Modifier.fillMaxWidth().padding(vertical = 5.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally) {
+                                Box(Modifier.size(
+                                    if (aspect == "9:16") 12.dp else 20.dp,
+                                    if (aspect == "16:9") 12.dp else 20.dp,
+                                ).border(1.dp, if (selected) Noche else Bruma, RoundedCornerShape(2.dp)))
+                                Text(name, style = MaterialTheme.typography.bodySmall)
+                            }
+                        },
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                        shape = RoundedCornerShape(50),
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = Menta, selectedLabelColor = Noche,
+                        ),
+                    )
+                }
+            }
+            OutlinedButton(onClick = generate, enabled = enabled, border = BorderStroke(1.dp, Menta),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = Menta)) { Text("Crear con IA") }
+            Text(
+                when (motor) {
+                    ScriptEngine.MANUAL -> "Configura un motor en Motores"
+                    ScriptEngine.NANO -> "Con Gemini Nano, dentro de este teléfono"
+                    else -> "Con " + motor.label
+                }, color = Bruma, style = MaterialTheme.typography.bodyMedium,
+            )
+        }
+    }
+    val add: @Composable () -> Unit = {
+        TextButton(enabled = enabled && inputs.size < AppVideo.MAX_SCENES, onClick = {
+            saveInputs(inputs + RenderStore.newInput())
+        }) {
+            ClipIcon("Agregar")
+            Spacer(Modifier.width(8.dp))
+            Text("Agregar escena")
+        }
+    }
+    val sceneList: @Composable () -> Unit = {
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(0.dp)) {
+            item { Text("Escenas", style = MaterialTheme.typography.titleLarge) }
+            itemsIndexed(inputs, key = { _, input -> input.scene.id }) { i, input ->
+                SceneLine(input, settings.aspect, estimated.take(i).sum()) { editing = input.scene.id }
+            }
+            item { add() }
+        }
+    }
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f)) { ScreenTitle("Guion") }
+            IconButton(onClick = { more = true }) { ClipIcon("Más", "Más opciones del guion") }
+        }
+        if (wide) {
+            Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) { settingsContent() }
+                Box(Modifier.weight(1f)) { sceneList() }
+            }
+        } else {
+            LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                item { settingsContent() }
+                item { Text("Escenas", style = MaterialTheme.typography.titleLarge) }
+                itemsIndexed(inputs, key = { _, input -> input.scene.id }) { i, input ->
+                    SceneLine(input, settings.aspect, estimated.take(i).sum()) { editing = input.scene.id }
+                }
+                item { add() }
+            }
+        }
+        if (total > AppVideo.TESTED_SECONDS) {
+            Text("Sobre 5 minutos no está probado; puede tardar y calentar el teléfono.", color = Bruma)
+        }
+        if (total > AppVideo.MAX_SECONDS) Text("Supera 30 minutos. Acorta el guion.", color = Coral)
+        if (total > available) Text("Falta espacio libre para esta duración.", color = Coral)
+        Surface(color = Tinta) {
+            Row(
+                Modifier.fillMaxWidth().padding(vertical = 12.dp, horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(clockTime(total), style = MaterialTheme.typography.headlineLarge)
+                    Text("${inputs.size} escenas", color = Bruma)
+                }
+                Button(enabled = enabled && total <= AppVideo.MAX_SECONDS, onClick = {
+                    try {
+                        draft.script()
+                        require(inputs.all {
+                            if (it.source == Source.BIBLIOTECA) it.search.isNotBlank()
+                            else mediaReadable(context, it.uri)
+                        }) { "Completa las fuentes; vuelve a seleccionar los medios sin permiso" }
+                        render(draft)
+                    } catch (e: Exception) {
+                        notice(e.message ?: "No se pudo iniciar")
+                    }
+                }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Crear video") }
+            }
+        }
+    }
+    if (more) ClipSheet("Más", { more = false }) {
+        OutlinedButton(enabled = enabled, onClick = { more = false; paste() }) { Text("Pegar guion") }
+        OutlinedButton(onClick = {
+            try {
+                val value = Json { encodeDefaults = true }.encodeToString(Script.serializer(), draft.script())
+                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                clipboard.setPrimaryClip(ClipData.newPlainText("Guion Clipoteca", value))
+            } catch (e: Exception) { notice(e.message ?: "Guion inválido") }
+        }) { Text("Copiar guion") }
+        Choice("Motor de voz", VoiceEngine.entries.map { it.label }, voiceEngine.label, enabled) { label ->
+            changeVoice(VoiceEngine.entries.first { it.label == label })
+        }
+        if (voiceEngine == VoiceEngine.ELEVEN) Text("Voz y modelo configurados en Motores.")
+        if (voiceEngine == VoiceEngine.LOCAL) {
+            Choice("Voz", listOf("M1", "M2", "M3", "M4", "M5", "F1", "F2", "F3", "F4", "F5"),
+                settings.voice.voice, enabled) {
+                saveSettings(settings.copy(voice = settings.voice.copy(voice = it)))
+            }
+            Text("Velocidad: " + String.format(Locale.ROOT, "%.1f", settings.voice.speed))
+            Slider(settings.voice.speed.toFloat(), {
+                saveSettings(settings.copy(voice = settings.voice.copy(speed = it.toDouble().coerceIn(0.8, 1.5))))
+            }, valueRange = 0.8f..1.5f, steps = 6, enabled = enabled)
+        }
+        Text("Música", style = MaterialTheme.typography.titleLarge)
+        Choice("Estilo", listOf("Animada", "Tranquila", "Épica"),
+            when (settings.music.mood) { "chill" -> "Tranquila"; "epic" -> "Épica"; else -> "Animada" },
+            enabled) {
+            val mood = when (it) { "Tranquila" -> "chill"; "Épica" -> "epic"; else -> "upbeat" }
+            saveSettings(settings.copy(music = settings.music.copy(mood = mood)))
+        }
+        Text("Tempo: ${settings.music.bpm} BPM")
+        Slider(settings.music.bpm.toFloat(), {
+            saveSettings(settings.copy(music = settings.music.copy(bpm = it.toInt())))
+        }, valueRange = 60f..180f, enabled = enabled)
+        Text("Espacio libre: hasta ${(available / 60).toInt()} min")
+        OutlinedButton(enabled = enabled, onClick = { more = false; render(draft.copy(benchmark = true)) }) {
+            Text("Medir voz")
+        }
+    }
+    val index = inputs.indexOfFirst { it.scene.id == editing }
+    if (index >= 0) {
+        val input = inputs[index]
+        ClipSheet("Escena ${index + 1}", { editing = null }) {
+            SceneEditor(index, input, enabled, estimated[index], inputs.size,
+                move = { delta ->
+                    val next = inputs.toMutableList()
+                    next.add(index + delta, next.removeAt(index))
+                    saveInputs(next)
+                },
+                remove = {
+                    editing = null
+                    saveInputs(inputs.filterIndexed { i, _ -> i != index })
+                },
+            ) { next -> saveInputs(inputs.toMutableList().also { it[index] = next }) }
+        }
+    }
+}
+
+@Composable
+private fun SceneLine(input: Input, aspect: String, start: Double, edit: () -> Unit) {
+    val context = LocalContext.current
+    val thumbnail by produceState<Bitmap?>(null, input.uri) {
+        value = withContext(Dispatchers.IO) {
+            if (Build.VERSION.SDK_INT >= 29) input.uri?.let {
+                runCatching { context.contentResolver.loadThumbnail(it, Size(192, 192), null) }.getOrNull()
+            } else null
+        }
+    }
+    val own = input.source != Source.BIBLIOTECA
+    val color = if (own) Ambar else Menta
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(onClick = edit).padding(vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.width(2.dp).height(96.dp).background(Marco))
+        Text(clockTime(start), Modifier.width(36.dp), color = Bruma, style = MaterialTheme.typography.bodySmall)
+        val shape = RoundedCornerShape(6.dp)
+        Box(
+            Modifier.size(
+                when (aspect) { "9:16" -> 54.dp; "16:9" -> 96.dp; else -> 64.dp },
+                when (aspect) { "9:16" -> 96.dp; "16:9" -> 54.dp; else -> 64.dp },
+            ).clip(shape).background(Tinta).border(1.dp, if (own) Ambar else Marco, shape),
+            contentAlignment = Alignment.Center,
+        ) {
+            thumbnail?.let {
+                Image(it.asImageBitmap(), "Medio propio", Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            } ?: ClipIcon("Reproducir", color = color)
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(input.scene.title.ifBlank { "Sin título" }, style = MaterialTheme.typography.titleMedium)
+            Text(input.scene.say.ifBlank { "Sin narración" }, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            Text(
+                when (input.source) {
+                    Source.BIBLIOTECA -> "Clip de la biblioteca"
+                    Source.VIDEO -> "Mi video, desde el segundo ${input.start}"
+                    Source.FOTO -> "Mi foto"
+                }, color = color, style = MaterialTheme.typography.bodySmall,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SceneEditor(
+    index: Int, input: Input, enabled: Boolean, estimate: Double, count: Int,
+    move: (Int) -> Unit, remove: () -> Unit, update: (Input) -> Unit,
+) {
+    val context = LocalContext.current
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            update(input.copy(uri = uri))
+        }
+    }
+    Text("Duración estimada: ${uiDecimal(estimate)} s", color = Bruma)
+    if (input.excluded.isNotEmpty()) {
+        TextButton(enabled = enabled, onClick = { update(input.copy(excluded = emptySet())) }) {
+            Text("Restablecer ${input.excluded.size} clips descartados")
+        }
+    }
+    if (estimate > 20) Text("Escena larga; requerirá varios clips de biblioteca")
+    val readable = remember(input.uri) { mediaReadable(context, input.uri) }
+    if (input.source != Source.BIBLIOTECA && !readable) Text("Vuelve a seleccionar el medio", color = Coral)
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        TextButton(enabled = enabled && index > 0, onClick = { move(-1) }) { Text("Subir") }
+        TextButton(enabled = enabled && index < count - 1, onClick = { move(1) }) { Text("Bajar") }
+        TextButton(enabled = enabled && count > 1, onClick = remove) { Text("Eliminar") }
+    }
+    OutlinedTextField(
+        input.scene.title, { update(input.copy(scene = input.scene.copy(title = it.take(60)))) },
+        label = { Text("Título opcional") }, enabled = enabled, modifier = Modifier.fillMaxWidth(),
+    )
+    OutlinedTextField(
+        input.scene.say, { update(input.copy(scene = input.scene.copy(say = it.take(400)))) },
+        label = { Text("Narración") }, enabled = enabled, modifier = Modifier.fillMaxWidth(),
+    )
+    OutlinedTextField(
+        input.scene.sub, { update(input.copy(scene = input.scene.copy(sub = it.take(80)))) },
+        label = { Text("Subtítulo") }, enabled = enabled, modifier = Modifier.fillMaxWidth(),
+    )
+    Choice("Fuente", Source.entries.map { it.label }, input.source.label, enabled) { label ->
+        update(input.copy(source = Source.entries.first { it.label == label }, uri = null))
+    }
+    if (input.source == Source.BIBLIOTECA) {
+        OutlinedTextField(input.search, {
+            update(input.copy(search = it.take(200), scene = input.scene.copy(
+                query = Query(listOf(it.take(80)), listOf(it.take(80))), prompt = it.take(200),
+            )))
+        }, label = { Text("Buscar clip") }, enabled = enabled, modifier = Modifier.fillMaxWidth())
+    } else {
+        OutlinedButton(enabled = enabled, onClick = {
+            val type = if (input.source == Source.FOTO) ActivityResultContracts.PickVisualMedia.ImageOnly
+                else ActivityResultContracts.PickVisualMedia.VideoOnly
+            picker.launch(PickVisualMediaRequest(type))
+        }) { Text(if (input.uri == null) "Seleccionar medio" else "Cambiar medio seleccionado") }
+        if (input.source == Source.VIDEO) {
+            OutlinedTextField(input.start, { update(input.copy(start = it)) },
+                label = { Text("Segundo inicial") }, enabled = enabled, modifier = Modifier.fillMaxWidth())
+        } else {
+            Choice("Movimiento", Motion.modes, input.motion, enabled) { update(input.copy(motion = it)) }
+            Choice("Encuadre", listOf("cover", "contain"), input.framing, enabled) { update(input.copy(framing = it)) }
+        }
+    }
+}

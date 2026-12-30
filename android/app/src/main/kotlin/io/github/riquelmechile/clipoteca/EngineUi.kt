@@ -11,6 +11,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -75,29 +76,76 @@ internal fun EnginesPanel(
         }
     }
 
+
+    var sheet by rememberSaveable { mutableStateOf<String?>(null) }
+    var revision by remember { mutableIntStateOf(0) }
+    val state = nanoStatus?.state
+    val nanoReady = state == FeatureStatus.AVAILABLE
+    fun keyStatus(id: String): String {
+        revision
+        return runCatching {
+            if (settings.key(id).isBlank()) "Falta tu clave" else "Clave guardada"
+        }.getOrDefault("No se pudo consultar")
+    }
+    fun selectScript(next: ScriptEngine) {
+        settings.setScriptDefault(next)
+        script = next
+        onChange()
+    }
+    fun selectVoice(next: VoiceEngine) {
+        settings.setVoiceDefault(next)
+        voice = next
+        onChange()
+    }
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text("Guion", style = MaterialTheme.typography.titleLarge)
-        Choice("Motor por defecto", ScriptEngine.entries.filter {
-            it != ScriptEngine.NANO || nanoStatus?.selectable == true
-        }.map { it.label }, script.label, enabled) { label ->
-            script = ScriptEngine.entries.first { it.label == label }
-            settings.setScriptDefault(script)
-            onChange()
+        ScreenTitle("Motores")
+        Text("Cada motor usa tu propia cuenta. Las claves quedan cifradas en este teléfono.", color = Bruma)
+        Text("Guion con IA", style = MaterialTheme.typography.titleLarge)
+        SettingsRow("Gemini Nano", when {
+            checking -> "Comprobando disponibilidad"
+            downloading -> "Descargando"
+            nanoReady -> "Listo en este teléfono, sin clave"
+            state == FeatureStatus.DOWNLOADABLE -> "Falta descargar el modelo"
+            else -> "No se pudo consultar o no está disponible"
+        }, nanoReady, script == ScriptEngine.NANO) { sheet = "NANO" }
+        for (motor in listOf(ScriptEngine.OPENAI, ScriptEngine.CLAUDE, ScriptEngine.GEMINI)) {
+            val status = keyStatus(motor.name)
+            SettingsRow(motor.label, status, status == "Clave guardada", script == motor) {
+                sheet = motor.name
+            }
         }
-        val state = nanoStatus?.state
+        SettingsRow("Sin IA", "Guion manual, sin clave", true, script == ScriptEngine.MANUAL) { sheet = "MANUAL" }
+        Text("Voz", style = MaterialTheme.typography.titleLarge)
+        val localReady = VoiceModel(context).ready()
+        SettingsRow("Supertonic", if (localReady) "Listo en este teléfono, sin clave"
+            else "Falta descargar el modelo", localReady, voice == VoiceEngine.LOCAL) { sheet = "LOCAL" }
+        val elevenStatus = keyStatus("ELEVEN")
+        SettingsRow("ElevenLabs", elevenStatus, elevenStatus == "Clave guardada", voice == VoiceEngine.ELEVEN) {
+            sheet = "ELEVEN"
+        }
+        Text("Clips", style = MaterialTheme.typography.titleLarge)
+        StockPanel(settings, enabled)
+    }
+    sheet?.let { id ->
+        val label = when (id) {
+            "NANO" -> "Gemini Nano"
+            "LOCAL" -> "Supertonic"
+            "ELEVEN" -> "ElevenLabs"
+            else -> ScriptEngine.valueOf(id).label
+        }
+        ClipSheet(label, { sheet = null }) {
+            when (id) {
+                "NANO" -> {
         if (script == ScriptEngine.NANO && state == FeatureStatus.DOWNLOADABLE && !downloading) {
             Text("Este teléfono lo trae. Falta bajar el modelo una vez.")
             OutlinedButton(enabled = enabled && !nanoBusy && !checking, onClick = { download() }) {
                 Text("Descargar")
             }
         }
-        for (engine in listOf(ScriptEngine.OPENAI, ScriptEngine.CLAUDE, ScriptEngine.GEMINI)) {
-            CloudCard(settings, engine.name, engine.label, enabled, onChange)
-        }
-        Text("Gemini Nano · español experimental")
+        Text("Español experimental")
         Text(when {
             downloading -> "Descargando"
             checking -> "Comprobando disponibilidad"
@@ -155,19 +203,30 @@ internal fun EnginesPanel(
                 clipboard?.setPrimaryClip(ClipData.newPlainText("Diagnóstico Gemini Nano", diagnosis))
             }) { Text("Copiar diagnóstico") }
         }
-        HorizontalDivider()
-        Text("Voz", style = MaterialTheme.typography.titleLarge)
-        Choice("Motor por defecto", VoiceEngine.entries.map { it.label }, voice.label, enabled) { label ->
-            voice = VoiceEngine.entries.first { it.label == label }
-            settings.setVoiceDefault(voice)
-            onChange()
+
+                    OutlinedButton(enabled = enabled && nanoStatus?.selectable == true, onClick = {
+                        selectScript(ScriptEngine.NANO)
+                    }) { Text("Usar este motor") }
+                }
+                "LOCAL", "MANUAL" -> {
+                    Text(if (id == "LOCAL") "Voz local, sin clave. Se descarga con consentimiento al crear video."
+                        else "Escribe o pega tu guion sin usar un motor de IA.")
+                    OutlinedButton(enabled = enabled, onClick = {
+                        if (id == "LOCAL") selectVoice(VoiceEngine.LOCAL) else selectScript(ScriptEngine.MANUAL)
+                    }) { Text("Usar este motor") }
+                }
+                else -> {
+                    CloudCard(settings, id, label, enabled) { revision++; onChange() }
+                    if (id == "ELEVEN") Text("El plan gratuito de ElevenLabs no incluye uso comercial.")
+                    OutlinedButton(enabled = enabled, onClick = {
+                        if (id == "ELEVEN") selectVoice(VoiceEngine.ELEVEN)
+                        else selectScript(ScriptEngine.valueOf(id))
+                    }) { Text("Usar este motor") }
+                }
+            }
         }
-        CloudCard(settings, "ELEVEN", "ElevenLabs", enabled, onChange)
-        Text("El plan gratuito de ElevenLabs no incluye uso comercial.")
-        HorizontalDivider()
-        Text("Clips", style = MaterialTheme.typography.titleLarge)
-        StockPanel(settings, enabled)
     }
+
 }
 
 
@@ -241,8 +300,7 @@ private fun CloudCard(
             }
         }
     }
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(label, style = MaterialTheme.typography.titleMedium)
             Text("El costo lo cobra el proveedor a tu cuenta.")
             if (id == "OPENAI") {
@@ -256,17 +314,17 @@ private fun CloudCard(
                 enabled = enabled && !busy, modifier = Modifier.fillMaxWidth())
             OutlinedTextField(model, { model = it }, label = { Text("Modelo") },
                 enabled = enabled && !busy, modifier = Modifier.fillMaxWidth())
-            if (models.isNotEmpty()) Choice("Modelo disponible", models.map { it.first + " · " + it.second },
+            if (models.isNotEmpty()) Choice("Modelo disponible", models.map { it.first + ", " + it.second },
                 model, enabled && !busy) { selected ->
-                model = models.first { it.first + " · " + it.second == selected }.first
+                model = models.first { it.first + ", " + it.second == selected }.first
                 action { message = "Modelo guardado" }
             }
             if (id == "ELEVEN") {
                 OutlinedTextField(voice, { voice = it }, label = { Text("ID de voz") },
                     enabled = enabled && !busy, modifier = Modifier.fillMaxWidth())
-                if (voices.isNotEmpty()) Choice("Voz disponible", voices.map { it.first + " · " + it.second },
+                if (voices.isNotEmpty()) Choice("Voz disponible", voices.map { it.first + ", " + it.second },
                     voice, enabled && !busy) { selected ->
-                    voice = voices.first { it.first + " · " + it.second == selected }.first
+                    voice = voices.first { it.first + ", " + it.second == selected }.first
                     action { message = "Voz guardada" }
                 }
             }
@@ -312,7 +370,6 @@ private fun CloudCard(
                 }) { Text("Probar") }
             }
             Text(if (busy) "Consultando…" else message)
-        }
     }
 }
 
@@ -324,10 +381,10 @@ internal fun GenerateDialog(
     dismiss: () -> Unit,
     accept: (Script, ScriptEngine) -> Unit,
 ) {
-    var topic by remember { mutableStateOf("") }
-    var duration by remember { mutableStateOf("30 s") }
-    var format by remember { mutableStateOf(aspect) }
-    var engine by remember { mutableStateOf(settings.scriptDefault()) }
+    var topic by rememberSaveable { mutableStateOf("") }
+    var duration by rememberSaveable { mutableStateOf("30 s") }
+    var format by rememberSaveable { mutableStateOf(aspect) }
+    var engine by rememberSaveable { mutableStateOf(settings.scriptDefault()) }
     var nanoStatus by remember { mutableStateOf<NanoStatus?>(null) }
     var message by remember { mutableStateOf("") }
     var job by remember { mutableStateOf<Job?>(null) }
@@ -338,14 +395,13 @@ internal fun GenerateDialog(
         job?.cancel()
         dismiss()
     }
-    AlertDialog(
-        onDismissRequest = { cancel() },
-        title = { Text("Crear con IA") },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    ClipSheet("Crear con IA", { cancel() }) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (replacing) Text("Al generar correctamente se reemplazará el guion actual.")
                 OutlinedTextField(topic, { topic = it.take(1000) }, label = { Text("Tema") }, enabled = !running)
-                Choice("Duración", listOf("30 s", "1 min", "2 min", "3 min", "5 min", "10 min", "15 min", "30 min"), duration, !running) {
+                Choice("Duración",
+                    listOf("30 s", "1 min", "2 min", "3 min", "5 min", "10 min", "15 min", "30 min"),
+                    duration, !running) {
                     duration = it
                 }
                 Choice("Formato", VideoFormat.entries.map { it.aspect }, format, !running) { format = it }
@@ -384,10 +440,8 @@ internal fun GenerateDialog(
                 }
                 if (running) LinearProgressIndicator(Modifier.fillMaxWidth())
                 Text(message)
-            }
-        },
-        confirmButton = {
-            TextButton(enabled = !running && topic.isNotBlank() && engine != ScriptEngine.MANUAL &&
+        }
+        Button(enabled = !running && topic.isNotBlank() && engine != ScriptEngine.MANUAL &&
                 (engine != ScriptEngine.NANO || nanoStatus?.state == FeatureStatus.AVAILABLE), onClick = {
                 job = scope.launch {
                     try {
@@ -407,9 +461,7 @@ internal fun GenerateDialog(
                         job = null
                     }
                 }
-            }) { Text(if (replacing) "Generar y reemplazar" else "Generar") }
-        },
-        dismissButton = { TextButton(onClick = { cancel() }) { Text("Cancelar") } }
-    )
+            }) { Text(if (replacing) "Crear y reemplazar" else "Crear") }
+        TextButton(onClick = { cancel() }) { Text("Cancelar") }
+    }
 }
-
