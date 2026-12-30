@@ -1,8 +1,19 @@
 name: CI
+# Los cambios que solo tocan la app Android no afectan a estos trabajos:
+# los cubre el workflow Android, asi que aqui se omiten.
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - "android/**"
+      - "docs/android/**"
   pull_request:
+    paths-ignore:
+      - "android/**"
+      - "docs/android/**"
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   python:
     permissions:
