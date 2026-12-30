@@ -23,6 +23,9 @@ updates:
       # Cambian formato o traduccion; se actualizan a mano.
       - dependency-name: "ruff"
       - dependency-name: "argostranslate"
+      # torch 2.16 rompe la carga del tokenizador de stanza (Argos): weights_only.
+      - dependency-name: "torch"
+        versions: [">=2.16"]
     groups:
       python:
         patterns: ["*"]
