@@ -90,7 +90,8 @@ private data class LibraryClip(
     val duration: Double,
     val pixels: Long,
     val bytes: Long,
-    val sha: String
+    val sha: String,
+    val credit: ClipCredit
 )
 
 class Library(private val context: Context) : FuenteClips {
@@ -99,7 +100,10 @@ class Library(private val context: Context) : FuenteClips {
     override suspend fun resolve(query: String): String =
         resolve(listOf(query), 0L, mutableSetOf(), query, null)
 
+    private val searches = mutableMapOf<String, List<LibraryClip>>()
+
     private suspend fun search(query: String): List<LibraryClip> {
+        searches[query]?.let { return it }
         val body = buildJsonObject {
             put("query", query)
             putJsonObject("filters") {
@@ -122,10 +126,15 @@ class Library(private val context: Context) : FuenteClips {
                     media.getValue("duration_seconds").jsonPrimitive.double,
                     media.getValue("width").jsonPrimitive.long * media.getValue("height").jsonPrimitive.long,
                     media.getValue("size_bytes").jsonPrimitive.long,
-                    media.getValue("sha256").jsonPrimitive.content.lowercase()
+                    media.getValue("sha256").jsonPrimitive.content.lowercase(),
+                    ClipCredit(
+                        "Biblioteca de Clipoteca", clip.getValue("id").jsonPrimitive.content,
+                        origin = (clip["source"] as? JsonObject)?.get("provider")?.jsonPrimitive
+                            ?.contentOrNull.orEmpty()
+                    )
                 )
             }.getOrNull()
-        }
+        }.also { searches[query] = it }
     }
 
     private suspend fun download(clip: LibraryClip, minimumMs: Long): File {
@@ -165,7 +174,9 @@ class Library(private val context: Context) : FuenteClips {
         scene: String,
         renderDir: File?,
         excluded: Set<String> = emptySet(),
-        selectedId: (String) -> Unit = {}
+        selectedId: (String) -> Unit = {},
+        allowRepeated: Boolean = true,
+        selectedCredit: (ClipCredit) -> Unit = {}
     ): String = withContext(Dispatchers.IO) {
         val repeated = linkedMapOf<String, LibraryClip>()
         val attempted = mutableSetOf<String>()
@@ -180,8 +191,9 @@ class Library(private val context: Context) : FuenteClips {
                     }
                     local
                 }
-                used.add(clip.id)
+                used.add(clip.credit.key)
                 selectedId(clip.id)
+                selectedCredit(clip.credit)
                 result.absolutePath
             } catch (e: CancellationException) {
                 throw e
@@ -196,11 +208,13 @@ class Library(private val context: Context) : FuenteClips {
                 .sortedByDescending { it.pixels }
             for (clip in candidates) {
                 if (clip.id in excluded) continue
-                if (clip.id in used) repeated.putIfAbsent(clip.id, clip)
+                if (clip.credit.key in used) repeated.putIfAbsent(clip.id, clip)
                 else attempt(clip)?.let { return@withContext it }
             }
         }
-        for (clip in repeated.values) attempt(clip)?.let { return@withContext it }
+        if (allowRepeated) {
+            for (clip in repeated.values) attempt(clip)?.let { return@withContext it }
+        }
         throw IllegalArgumentException(
             "Escena $scene: no hay un clip válido de duración suficiente. Cambia el término o usa un medio propio."
         )

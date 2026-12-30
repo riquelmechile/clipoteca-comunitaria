@@ -197,7 +197,8 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
             end("codificacion_audio", ac)
 
             val used = mutableSetOf<String>()
-            val library = Library(context)
+            val pool = ClipPool(context, EngineSettings(context))
+            val credits = linkedMapOf<String, ClipCredit>()
             val video = mutableListOf<EditedMediaItem>()
             var reusedScenes = 0
             for ((i, cut) in cuts.withIndex()) {
@@ -207,7 +208,7 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
                 val lengthMs = (cut.length * 1000).roundToLong()
                 var offsetMs = 0L
                 var reused = false
-                val sceneIds = mutableSetOf<String>()
+                var previous: ResolvedClip? = null
                 while (offsetMs < lengthMs) {
                     currentCoroutineContext().ensureActive()
                     progress("Preparar · Escena ${i + 1} de ${cuts.size}",
@@ -216,12 +217,15 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
                     val mediaStart = clock.begin()
                     val path = if (input.source == Source.BIBLIOTECA) {
                         val before = used.toSet()
-                        val selected = library.resolve(queriesFor(input), 100, used,
-                            input.scene.title.ifBlank { input.scene.id }, dir, sceneIds) { id ->
-                            sceneIds.add(id)
-                            if (id in before) reused = true
-                        }
-                        File(selected)
+                        val selected = pool.resolve(
+                            queriesFor(input), remaining, used, format, dir,
+                            input.scene.title.ifBlank { input.scene.id }, previous
+                        )
+                        if (selected.credit.key in before) reused = true
+                        credits[selected.credit.key] = selected.credit
+                        if (previous?.file != selected.file) previous?.file?.delete()
+                        previous = selected
+                        selected.file
                     } else {
                         File(OwnMedia(context, input, dir, format).resolve(input.search))
                     }
@@ -240,8 +244,8 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
                                 "Escena ${i + 1}: video propio corto; acorta la narración o elige otro"
                             }
                         }
-                        require(available >= 100) { "Escena ${i + 1}: clip demasiado corto" }
-                        if (available >= remaining) remaining else min(available, remaining - 100)
+                        require(available >= minOf(100L, remaining)) { "Escena ${i + 1}: clip demasiado corto" }
+                        min(available, remaining)
                     }
                     if (image) media.setImageDurationMs(ms)
                     else media.setClippingConfiguration(MediaItem.ClippingConfiguration.Builder()
@@ -265,7 +269,7 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
                     val intermediate = File(dir, "prepared-$i-$offsetMs.mp4")
                     val sequence = EditedMediaItemSequence.withVideoFrom(listOf(edited.build()))
                     export(Composition.Builder(listOf(sequence)).build(), intermediate)
-                    path.delete()
+                    if (input.source != Source.BIBLIOTECA) path.delete()
                     val overlay = OverlayEffect(listOf(SceneOverlay(cut, offsetMs / 1000.0)))
                     video += EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(intermediate)))
                         .setRemoveAudio(true).setFrameRate(30)
@@ -273,6 +277,7 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
                     offsetMs += ms
                     end("preparacion", prep)
                 }
+                previous?.file?.delete()
                 if (reused) reusedScenes++
             }
 
@@ -299,7 +304,8 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
             listOf("descarga_clips", "lectura_local").forEach { seconds.putIfAbsent(it, 0.0) }
             return uri to Measurement(seconds, Build.MODEL, Build.VERSION.RELEASE, ram.totalMem,
                 initial, thermal(), output.length(), voiceLabel, level, peak, timings,
-                script.aspect, cuts.size, total, reusedScenes, thermalStages, req.settings.scriptEngine)
+                script.aspect, cuts.size, total, reusedScenes, thermalStages, req.settings.scriptEngine,
+                credits.values.toList())
         } finally {
             withContext(NonCancellable + Dispatchers.IO) { dir.deleteRecursively() }
         }

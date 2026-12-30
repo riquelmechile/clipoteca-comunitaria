@@ -32,6 +32,12 @@ internal class EngineSettings(context: Context) {
         prefs.getString("voice.default", VoiceEngine.LOCAL.name) ?: VoiceEngine.LOCAL.name
     )
 
+    fun clipMode(): ClipMode = ClipMode.valueOf(
+        prefs.getString("clips.mode", ClipMode.LIBRARY.name) ?: ClipMode.LIBRARY.name
+    )
+
+    fun setClipMode(value: ClipMode) = put("clips.mode", value.name)
+
     fun setScriptDefault(value: ScriptEngine) = put("script.default", value.name)
     fun setVoiceDefault(value: VoiceEngine) = put("voice.default", value.name)
     fun get(id: String, field: String, fallback: String = ""): String =

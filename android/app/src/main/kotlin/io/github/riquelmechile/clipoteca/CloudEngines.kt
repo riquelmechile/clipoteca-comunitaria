@@ -5,6 +5,7 @@ import io.github.riquelmechile.clipoteca.core.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runInterruptible
 import kotlinx.serialization.json.*
+import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.URL
 import java.net.URLEncoder
@@ -40,7 +41,19 @@ private suspend fun request(
         }
         val status = connection.responseCode
         if (status !in 200..299) throw ProviderError(status)
-        val raw = connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+        val output = ByteArrayOutputStream()
+        connection.inputStream.use { input ->
+            val buffer = ByteArray(8192)
+            var total = 0
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                total += count
+                require(total <= 4 * 1024 * 1024) { "Respuesta del proveedor supera 4 MiB" }
+                output.write(buffer, 0, count)
+            }
+        }
+        val raw = output.toString("UTF-8")
         try {
             Json.parseToJsonElement(raw)
         } catch (_: Exception) {

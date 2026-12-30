@@ -40,6 +40,7 @@ import kotlinx.coroutines.withContext
 
 private const val PREFS = "app_updates"
 private const val PREVIOUS = "previous_version"
+private const val INSTALL_SESSION = "install_session"
 private const val INSTALL_ERROR = "install_error"
 private const val LAST_NOTIFIED = "last_notified"
 private const val CHANNEL = "updates"
@@ -121,7 +122,7 @@ private fun installApk(context: Context, file: File, feed: UpdateFeed) {
                 session.fsync(output)
             }
             check(prefs(context).edit().putString(PREVIOUS, BuildConfig.VERSION_NAME)
-                .remove(INSTALL_ERROR).commit()) { "No se pudo registrar la actualización" }
+                .putInt(INSTALL_SESSION, id).remove(INSTALL_ERROR).commit()) { "No se pudo registrar la actualización" }
             val callback = Intent(context, InstallStatusReceiver::class.java)
             val flags = PendingIntent.FLAG_UPDATE_CURRENT or
                 (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
@@ -130,7 +131,7 @@ private fun installApk(context: Context, file: File, feed: UpdateFeed) {
         }
     } catch (e: Exception) {
         runCatching { installer.abandonSession(id) }
-        prefs(context).edit().remove(PREVIOUS).apply()
+        prefs(context).edit().remove(PREVIOUS).remove(INSTALL_SESSION).apply()
         throw e
     }
 }
@@ -155,11 +156,15 @@ internal object UpdateStore {
 
     fun initialize(context: Context) {
         val settings = prefs(context)
-        val active = context.packageManager.packageInstaller.mySessions.any { it.isActive }
-        if (!active) settings.edit().remove(PREVIOUS).apply()
+        val id = settings.getInt(INSTALL_SESSION, -1)
+        val installer = context.packageManager.packageInstaller
+        val active = if (id >= 0) installer.getSessionInfo(id) != null
+        else installer.mySessions.any { it.isActive }
+        // Keep the previous version until the replacement broadcast or explicit failure.
+        // An installation may finish between activity recreation and that broadcast.
         state.update {
             it.copy(
-                installing = active && settings.contains(PREVIOUS),
+                installing = (active && settings.contains(PREVIOUS)) || (downloadJob?.isActive == true && it.installing),
                 error = settings.getString(INSTALL_ERROR, null) ?: it.error
             )
         }
@@ -231,7 +236,7 @@ internal object UpdateStore {
 
     fun installationFailed(context: Context, detail: String) {
         val message = "No se pudo instalar la actualización: " + detail.take(300)
-        prefs(context).edit().remove(PREVIOUS).putString(INSTALL_ERROR, message).apply()
+        prefs(context).edit().remove(PREVIOUS).remove(INSTALL_SESSION).putString(INSTALL_ERROR, message).apply()
         state.update { it.copy(installing = false, downloading = false, error = message) }
     }
 }
@@ -262,7 +267,7 @@ class UpdatedReceiver : BroadcastReceiver() {
         if (intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
         val settings = prefs(context)
         val previous = settings.getString(PREVIOUS, null) ?: return
-        settings.edit().remove(PREVIOUS).remove(INSTALL_ERROR).apply()
+        settings.edit().remove(PREVIOUS).remove(INSTALL_SESSION).remove(INSTALL_ERROR).apply()
         notifyUpdate(
             context, 3, "Clipoteca quedó actualizada",
             "Pasaste de la " + previous + " a la " + BuildConfig.VERSION_NAME + ". Toca para abrirla."

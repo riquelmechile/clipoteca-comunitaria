@@ -249,6 +249,7 @@ private fun App(){
                     }
                     Text("Motor de guion: " + m.scriptEngine)
                     Text("Motor de voz: " + m.voice)
+                    CreditsPanel(m.credits)
                     Text("LUFS: "+(m.lufs?.let{format(it)}?:"N/D (silencio)")+" · dBTP: "+(m.peakDb?.let{format(it)}?:"N/D"))
                     m.seconds.forEach{(label,value)->
                         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Text(label);Text(format(value)+" s")}
@@ -269,7 +270,8 @@ private fun App(){
                         "búsqueda y descarga de la biblioteca usan internet. La app consulta a GitHub si hay " +
                         "una versión nueva y la descarga de allí. Sin analítica. Los motores de nube envían " +
                         "el tema o narración al proveedor elegido con tu clave. Nano y Sin IA no envían el tema " +
-                        "a un proveedor de guion; Supertonic sintetiza localmente."
+                        "a un proveedor de guion; Supertonic sintetiza localmente. Si activas Pexels o Pixabay, " +
+                        "los términos de búsqueda se envían a ese banco con tu clave."
                 )
             }
         }
@@ -464,6 +466,9 @@ private fun share(context: Context, m: Measurement) {
         put("thermal_stages", buildJsonObject { m.thermalStages.forEach { (key, value) -> put(key, value) } })
         put("voice", m.voice)
         put("script_engine", m.scriptEngine)
+        putJsonArray("credits") {
+            m.credits.forEach { add(Json.encodeToJsonElement(ClipCredit.serializer(), it)) }
+        }
         put("lufs", m.lufs?.let { JsonPrimitive(it) } ?: JsonNull)
         put("peak_db", m.peakDb?.let { JsonPrimitive(it) } ?: JsonNull)
         put("voice_timings", voiceRows(m.voiceTimings))

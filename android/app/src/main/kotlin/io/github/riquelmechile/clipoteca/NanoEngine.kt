@@ -3,6 +3,9 @@ package io.github.riquelmechile.clipoteca
 import com.google.mlkit.genai.common.DownloadStatus
 import com.google.mlkit.genai.common.FeatureStatus
 import com.google.mlkit.genai.prompt.Generation
+import com.google.mlkit.genai.prompt.SystemInstruction
+import com.google.mlkit.genai.prompt.TextPart
+import com.google.mlkit.genai.prompt.generateContentRequest
 import io.github.riquelmechile.clipoteca.core.Capabilities
 import io.github.riquelmechile.clipoteca.core.MotorGuionGenerativo
 import kotlinx.coroutines.CancellationException
@@ -43,8 +46,25 @@ internal object NanoEngine : MotorGuionGenerativo {
         val client = Generation.getClient()
         try {
             require(client.checkStatus() == FeatureStatus.AVAILABLE) { "Gemini Nano no está disponible todavía" }
-            return client.generateContent(system + "\n" + prompt).candidates.firstOrNull()?.text.orEmpty()
+            val limit = client.getTokenLimit()
+            val estimatedInput = (system.length + prompt.length) / 2 + 64
+            val output = (limit - estimatedInput).coerceAtMost(1536)
+            require(output >= 256) { "El tema excede el contexto de Gemini Nano" }
+            val request = if (client.isSystemPromptAvailable()) {
+                generateContentRequest(SystemInstruction(system), TextPart(prompt)) {
+                    temperature = 0.4f
+                    maxOutputTokens = output
+                }
+            } else {
+                generateContentRequest(TextPart(system + "\n" + prompt)) {
+                    temperature = 0.4f
+                    maxOutputTokens = output
+                }
+            }
+            return client.generateContent(request).candidates.firstOrNull()?.text.orEmpty()
         } catch (e: CancellationException) {
+            throw e
+        } catch (e: IllegalArgumentException) {
             throw e
         } catch (_: Exception) {
             throw IllegalArgumentException("Gemini Nano no respondió. Mantén Clipoteca en primer plano.")

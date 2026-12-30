@@ -91,7 +91,7 @@ internal fun EnginesPanel(settings: EngineSettings, enabled: Boolean, onChange: 
         Text("El plan gratuito de ElevenLabs no incluye uso comercial.")
         HorizontalDivider()
         Text("Clips", style = MaterialTheme.typography.titleLarge)
-        Text("Biblioteca de Clipoteca")
+        StockPanel(settings, enabled)
     }
 }
 
