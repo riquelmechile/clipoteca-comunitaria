@@ -109,7 +109,10 @@ internal fun EnginesPanel(
             downloading -> "Descargando"
             nanoReady -> "Listo en este teléfono, sin clave"
             state == FeatureStatus.DOWNLOADABLE -> "Falta descargar el modelo"
-            else -> "No se pudo consultar o no está disponible"
+            state == FeatureStatus.DOWNLOADING -> "Descargando"
+            nanoStatus?.error != null -> "No responde. Abre para ver el detalle"
+            aiCore.missing -> "Este teléfono no trae Gemini Nano"
+            else -> "Android no se lo ofrece a esta app por ahora"
         }, nanoReady, script == ScriptEngine.NANO) { sheet = "NANO" }
         for (motor in listOf(ScriptEngine.OPENAI, ScriptEngine.CLAUDE, ScriptEngine.GEMINI)) {
             val status = keyStatus(motor.name)
@@ -218,7 +221,9 @@ internal fun EnginesPanel(
                 else -> {
                     CloudCard(settings, id, label, enabled) { revision++; onChange() }
                     if (id == "ELEVEN") Text("El plan gratuito de ElevenLabs no incluye uso comercial.")
-                    OutlinedButton(enabled = enabled, onClick = {
+                    val hasKey = keyStatus(id) == "Clave guardada"
+                    if (!hasKey) Text("Guarda tu clave para poder usarlo.", color = Bruma)
+                    OutlinedButton(enabled = enabled && hasKey, onClick = {
                         if (id == "ELEVEN") selectVoice(VoiceEngine.ELEVEN)
                         else selectScript(ScriptEngine.valueOf(id))
                     }) { Text("Usar este motor") }
@@ -462,6 +467,5 @@ internal fun GenerateDialog(
                     }
                 }
             }) { Text(if (replacing) "Crear y reemplazar" else "Crear") }
-        TextButton(onClick = { cancel() }) { Text("Cancelar") }
     }
 }

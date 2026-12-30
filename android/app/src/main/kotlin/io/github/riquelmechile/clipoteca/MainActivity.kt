@@ -158,6 +158,13 @@ private fun App(resumeCount: Int){
                 Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.TopCenter) {
                     Column(Modifier.widthIn(max = 840.dp).fillMaxSize().padding(horizontal = 20.dp)) {
                         Spacer(Modifier.height(16.dp))
+                        val feed = update.feed
+                        if (feed != null && tab != "Acerca") {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Text("Versión ${feed.versionName} disponible", Modifier.weight(1f), color = Menta)
+                                TextButton(onClick = { tab = "Acerca" }) { Text("Actualizar") }
+                            }
+                        }
                         when (tab) {
                             "Guion" -> ScriptScreen(
                                 inputs, settings, voiceEngine, estimated, available, canRender, wide,

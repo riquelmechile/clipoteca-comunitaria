@@ -53,7 +53,7 @@ internal fun StockPanel(settings: EngineSettings, enabled: Boolean) {
     }
     HorizontalDivider(color = Marco)
     if (external && selected == null) ClipSheet("Fuentes externas", { external = false }) {
-        Text("Biblioteca de Clipoteca, sin clave")
+        Text("Se suman a la biblioteca de Clipoteca, que no necesita clave.", color = Bruma)
         for (spec in SourceSpec.entries) {
             var active by remember(spec) { mutableStateOf(settings.sourceEnabled(spec)) }
             Row(Modifier.fillMaxWidth().heightIn(min = 56.dp),
