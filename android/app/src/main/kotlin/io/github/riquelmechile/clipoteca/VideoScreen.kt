@@ -179,6 +179,9 @@ internal fun VideoScreen(
                         Text("Semilla: ${m.musicSeed}")
                     }
                     Text("Ganancia de voz: ${uiDecimal(m.voiceGainDb)} dB")
+                    Text("Voz: ${m.voiceSynthesized} sintetizadas, ${m.voiceCacheHits} en caché")
+                    Text("Silencio recortado: ${uiDecimal(m.voiceTrimmedSeconds)} s")
+                    m.warnings.filter { it.startsWith("Voz:") }.forEach { Text(it) }
                     m.warnings.filter { it.startsWith("Mezcla:") }.forEach {
                         Text(it, color = MaterialTheme.colorScheme.error)
                     }
@@ -306,6 +309,10 @@ private fun share(context: Context, m: Measurement) {
         put("music_mode", m.musicMode)
         put("music_tempo", m.musicTempo)
         put("voice_gain_db", m.voiceGainDb)
+        put("voice_synthesized", m.voiceSynthesized)
+        put("voice_cache_hits", m.voiceCacheHits)
+        put("voice_trimmed_seconds", m.voiceTrimmedSeconds)
+        putJsonArray("voice_warnings") { m.warnings.filter { it.startsWith("Voz:") }.forEach { add(it) } }
         put("script_engine", m.scriptEngine)
         putJsonArray("credits") {
             m.credits.forEach { add(Json.encodeToJsonElement(ClipCredit.serializer(), it)) }

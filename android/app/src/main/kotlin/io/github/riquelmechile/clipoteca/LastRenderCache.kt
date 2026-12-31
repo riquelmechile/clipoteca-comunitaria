@@ -14,6 +14,10 @@ internal data class CachedAudio(
     val mode: String = "",
     val tempo: String = "",
     val voiceGainDb: Double = 0.0,
+    val synthesized: Int = 0,
+    val cacheHits: Int = 0,
+    val removedSeconds: Double = 0.0,
+    val voiceWarnings: List<String> = emptyList(),
 )
 
 internal data class CachedPart(
@@ -37,11 +41,11 @@ internal fun visualAudioKey(req: Request, context: Context): String {
     val settings = EngineSettings(context)
     val voice = if (req.voiceEngine == "ELEVEN") {
         settings.get("ELEVEN", "voice") + ":" + settings.get("ELEVEN", "model")
-    } else VoiceModel(context).ready().toString()
+    } else MODEL_SHA + ":" + VoiceModel(context).ready().toString()
     return RenderReuse.fingerprint(
         req.inputs.map { listOf(it.scene.id, it.scene.say, it.scene.caption) }.toString(),
         req.settings.music.bpm.toString(), req.settings.voice.toString(), req.voiceEngine, req.allowSilence.toString(),
-        voice,
+        voice, VoiceLineFormat.VERSION,
     )
 }
 
@@ -71,6 +75,7 @@ internal object LastRenderCache {
         directory(context).deleteRecursively()
         File(context.cacheDir, "stock-search-v1").deleteRecursively()
         File(context.cacheDir, "clips").deleteRecursively()
+        VoiceLineCache.clear(context)
     }
 
     fun find(context: Context, visualKey: String, replacing: Boolean): LastRender? {

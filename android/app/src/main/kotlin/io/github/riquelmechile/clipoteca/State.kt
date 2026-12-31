@@ -70,7 +70,8 @@ data class Measurement(val seconds:Map<String,Double>,val model:String,val andro
                        val musicBpm: Int = 120, val musicVolume: Double = 0.55,
                        val musicKind: String = "simple", val musicGenre: String = "", val musicSeed: Int = 0,
                        val musicKey: String = "", val musicMode: String = "", val musicTempo: String = "",
-                       val voiceGainDb: Double = 0.0)
+                       val voiceGainDb: Double = 0.0, val voiceSynthesized: Int = 0,
+                       val voiceCacheHits: Int = 0, val voiceTrimmedSeconds: Double = 0.0)
 data class RenderState(val stage:String="", val running:Boolean=false,val progress:Float=0f,
                        val error:String?=null,val movie:Uri?=null,val measurement: Measurement? = null, val benchmark: VoiceBenchmark? = null)
 object RenderStore {

@@ -111,36 +111,86 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
                 hot = (thermal() ?: 0) >= PowerManager.THERMAL_STATUS_SEVERE
             }
             suspend fun prepareAudio(): CachedAudio {
-            val loadStart = clock.begin()
-            val voice: MotorVoz = if (req.voiceEngine == "ELEVEN") {
-                ElevenVoice(EngineSettings(context))
-            } else if (req.allowSilence && !model.ready()) {
-                SilenceVoice()
-            } else {
-                val paths = model.ensure { label, fraction -> progress(label, 0.02f + fraction * 0.13f) }
-                progress("Cargando modelo de voz", 0.15f)
-                withContext(Dispatchers.Default) { SupertonicVoice(paths, 2) }
+            val engine = if (req.voiceEngine == "ELEVEN") "ELEVEN"
+                else if (req.allowSilence && !model.ready()) "SILENCE" else "LOCAL"
+            val settings = EngineSettings(context)
+            val identity = if (engine == "ELEVEN") settings.get("ELEVEN", "model") else MODEL_SHA
+            val selectedVoice = if (engine == "ELEVEN") settings.get("ELEVEN", "voice") else script.voice.voice
+            val voiceLabel = when (engine) {
+                "ELEVEN" -> "ElevenLabs"
+                "SILENCE" -> "Silencio (sin TTS)"
+                else -> "Supertonic 3 int8 (local)"
             }
-            end("carga_modelo_voz", loadStart)
-            val voiceLabel = voice.label
+            var voice: MotorVoz? = null
+            suspend fun motor(): MotorVoz {
+                voice?.let { return it }
+                val loadStart = clock.begin()
+                val loaded = when (engine) {
+                    "ELEVEN" -> ElevenVoice(settings)
+                    "SILENCE" -> SilenceVoice()
+                    else -> {
+                        val paths = model.ensure { label, fraction -> progress(label, 0.02f + fraction * 0.13f) }
+                        progress("Cargando modelo de voz", 0.15f)
+                        withContext(Dispatchers.Default) { SupertonicVoice(paths, 2) }
+                    }
+                }
+                voice = loaded
+                end("carga_modelo_voz", loadStart)
+                return loaded
+            }
             val voiceStart = clock.begin()
             data class Line(
-                val file: File, val rate: Int, val count: Int, val seconds: Double, val words: List<Word>
+                val file: File, val rate: Int, val count: Int, val seconds: Double, val words: List<Word>,
+                val captions: List<Word>
             )
             val voiceMeter = VoiceGain()
+            var synthesized = 0
+            var cacheHits = 0
+            var removedSeconds = 0.0
+            val voiceWarnings = mutableListOf<String>()
             val lines = try {
                 withContext(Dispatchers.Default) {
                     script.scenes.mapIndexed { i, scene ->
                         currentCoroutineContext().ensureActive()
-                        if (i > 0) coolBetweenScenes(0.16f + 0.13f * i / script.scenes.size)
-                        progress("Voz · Escena ${i + 1} de ${script.scenes.size}",
+                        val spoken = TextNorm.normalize(scene.say, script.voice.lexicon, "es")
+                        val key = VoiceLineFormat.key(spoken.text, "es", selectedVoice, script.voice.speed,
+                            8, engine, identity)
+                        val hit = withContext(Dispatchers.IO) { VoiceLineCache.get(context, key) }
+                        val label = "Voz · Escena " + (i + 1) + " de " + script.scenes.size
+                        progress(label + if (hit != null) " (en caché)" else "",
                             0.16f + 0.13f * i / script.scenes.size)
-                        val begin = System.nanoTime()
-                        val pcm = voice.synthesize(scene.say, script.language, script.voice.voice,
-                            script.voice.speed, 8, 2)
-                        val elapsed = (System.nanoTime() - begin) / 1e9
-                        if (voice is SupertonicVoice || voice is ElevenVoice) {
-                            timings += VoiceTiming(scene.id, elapsed, pcm.seconds, elapsed / pcm.seconds, 8, 2)
+                        val trimmed = if (hit != null) {
+                            cacheHits++
+                            hit
+                        } else {
+                            if (i > 0) coolBetweenScenes(0.16f + 0.13f * i / script.scenes.size)
+                            val active = motor()
+                            val begin = System.nanoTime()
+                            val raw = active.synthesize(spoken.text, "es", script.voice.voice,
+                                script.voice.speed, 8, 2)
+                            val value = if (engine == "SILENCE") TrimmedVoice(raw, 0.0)
+                                else VoiceProcessing.trim(raw)
+                            require(value.pcm.samples.isNotEmpty()) {
+                                "La voz de la escena " + (i + 1) + " salió en silencio"
+                            }
+                            val elapsed = (System.nanoTime() - begin) / 1e9
+                            if (engine != "SILENCE") {
+                                timings += VoiceTiming(scene.id, elapsed, value.pcm.seconds,
+                                    elapsed / value.pcm.seconds, 8, 2)
+                            }
+                            synthesized++
+                            withContext(Dispatchers.IO) { VoiceLineCache.put(context, key, value) }
+                            value
+                        }
+                        val pcm = trimmed.pcm
+                        removedSeconds += trimmed.removedSeconds
+                        val caption = scene.caption ?: scene.say
+                        val display = TextNorm.normalize(caption, script.voice.lexicon, "es")
+                        val same = TextNorm.words(display.text) == TextNorm.words(spoken.text)
+                        val mapped = if (same) display else SpokenText(spoken.text, emptyList(), emptyList())
+                        val captionTiming = VoiceProcessing.captions(caption, mapped, pcm, engine == "ELEVEN")
+                        if (captionTiming.warning) {
+                            voiceWarnings += "Voz: escena " + (i + 1) + ", correspondencia distinta; reparto parejo"
                         }
                         val file = File(dir, "line-$i.pcm")
                         DataOutputStream(file.outputStream().buffered()).use { out ->
@@ -150,7 +200,7 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
                                 out.writeFloat(sample)
                             }
                         }
-                        Line(file, pcm.rate, pcm.samples.size, pcm.seconds, pcm.words)
+                        Line(file, pcm.rate, pcm.samples.size, pcm.seconds, pcm.words, captionTiming.words)
                     }
                 }
             } finally {
@@ -158,10 +208,15 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
             }
             end("voz", voiceStart)
             val cuts = Timeline.buildApp(script, lines.map { it.seconds }).mapIndexed { i, cut ->
-                val real = lines[i].words
-                if (real.isEmpty()) cut else cut.copy(words = real.map {
+                cut.copy(words = lines[i].captions.map {
                     it.copy(start = it.start + 0.3, end = it.end + 0.3)
                 })
+            }
+            if (cached != null && cached.key == cacheKey && synthesized == 0) {
+                withContext(Dispatchers.IO) { File(cached.dir, "voice.mp4").copyTo(File(dir, "voice.mp4")) }
+                return cached.audio.copy(cuts = cuts, timings = emptyList(), synthesized = synthesized,
+                    cacheHits = cacheHits, removedSeconds = removedSeconds, voiceWarnings = voiceWarnings.toList(),
+                    voiceGainDb = 20 * log10(voiceMeter.gain()))
             }
             val total = cuts.sumOf { it.length }
             space(total)
@@ -256,13 +311,11 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
             wav.delete()
             end("codificacion_audio", ac)
             return CachedAudio(cuts, voiceLabel, level, peak, timings.toList(),
-                plan?.keyName.orEmpty(), plan?.mode.orEmpty(), plan?.tempo.orEmpty(), 20 * log10(voiceGain))
+                plan?.keyName.orEmpty(), plan?.mode.orEmpty(), plan?.tempo.orEmpty(), 20 * log10(voiceGain),
+                synthesized, cacheHits, removedSeconds, voiceWarnings.toList())
             }
             val audio = File(dir, "voice.mp4")
-            val audioData = if (cached != null && cached.key == cacheKey) {
-                withContext(Dispatchers.IO) { File(cached.dir, "voice.mp4").copyTo(audio) }
-                cached.audio
-            } else prepareAudio()
+            val audioData = prepareAudio()
             val cuts = audioData.cuts.mapIndexed { index, cut -> cut.copy(scene = script.scenes[index]) }
             val total = cuts.sumOf { it.length }
             space(total)
@@ -455,11 +508,12 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
             val measurement = Measurement(seconds, Build.MODEL, Build.VERSION.RELEASE, ram.totalMem,
                 initial, thermal(), output.length(), audioData.label, audioData.level, audioData.peak, audioData.timings,
                 script.aspect, cuts.size, total, reusedScenes, thermalStages, req.settings.scriptEngine,
-                credits.values.toList(), sceneResults, pool.warnings.toList() + mixWarnings,
+                credits.values.toList(), sceneResults, pool.warnings.toList() + mixWarnings + audioData.voiceWarnings,
                 publicationText(script.title, credits.values.toList()), req.settings.musicEnabled,
                 script.music.mood, script.music.bpm, req.settings.musicVolume,
                 req.settings.musicKind, req.settings.effectiveGenre, req.effectiveSeed(),
-                audioData.keyName, audioData.mode, audioData.tempo, audioData.voiceGainDb)
+                audioData.keyName, audioData.mode, audioData.tempo, audioData.voiceGainDb,
+                audioData.synthesized, audioData.cacheHits, audioData.removedSeconds)
             withContext(Dispatchers.IO) {
                 if (StatFs(dir.path).availableBytes > 64L * 1024 * 1024) {
                     LastRenderCache.store(context, dir, cacheKey, visualKey, audioData, prepared, sceneResults, visuals)
