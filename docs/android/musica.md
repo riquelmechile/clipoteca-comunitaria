@@ -1,25 +1,22 @@
-# Música y mezcla en Android
+# Música
 
-El guion conserva el estilo y el tempo originales. En «Más» se puede activar o desactivar
-la música (activa por defecto) y elegir volumen Suave (0,35), Normal (0,55) o Fuerte (0,8).
-Los borradores anteriores reciben los valores predeterminados.
+La opción Compuesta genera una partitura local, sin samples ni dependencias.
+Cada escena abre un compás; los compases cortos preparan la dominante y el cierre
+resuelve a la tónica. Las secciones alternan, la energía sube hacia el clímax y
+el motivo cambia de ritmo, dirección y notas. La voz manda: los acordes son suaves,
+la melodía evita las ventanas habladas y los rellenos aprovechan el final libre de
+la escena. La síntesis mono a 48 kHz se realiza por bloques con tablas de onda y
+reverberación; las notas y las colas se acortan al final.
 
-La base se genera localmente en mono a 48 kHz, sin descargar sonidos ni usar FFmpeg.
-Los estilos Animada, Tranquila y Épica tienen las notas, acordes, bajos y ganancias del
-compositor de estudio. Se repiten frases de 16 pulsos; la introducción no tiene bombo,
-bajo ni melodía, y el cierre apaga la melodía y añade el acorde final. Un soplido y un
-platillo marcan los cortes reales. Se reutilizan capas periódicas y se entregan bloques
-de muestras; no se reserva un arreglo del video completo.
+Estilos: Tranquila (lofi), Ambiental (sin batería), Animada (upbeat) y Épica.
+El tempo del video no cambia; se adapta el patrón rítmico. La semilla depende del
+título, la narración y el contador de «Otra música». Este botón vuelve a generar
+el audio y reutiliza los clips preparados cuando siguen siendo compatibles.
 
-Los instrumentos son aproximaciones por osciladores, filtros sencillos y ruido
-determinista. Se omiten la reverberación y el filtro modulado original; las transiciones
-de entrada/salida usan rampas cortas y el ruido de cada acento se reutiliza.
-La voz gobierna un compresor RMS de la música (umbral 0,05, razón 3,5, ataque 22 ms,
-relajación 420 ms, codo de 8 dB). En silencio no atenúa la base. La suma se normaliza
-a −14 LUFS, techo −1,5 dBTP (sin música se conserva −1 dBTP). La medición del PCM
-antes de AAC avisa si no cumple ±1 LU o supera el techo en más de 0,1 dB; no impide
-guardar el video. No se aplica la cadena de efectos de voz del estudio.
+Simple conserva la base periódica original de 16 pulsos, con el nivel de acordes
+corregido. Ambiental en modo Simple equivale a Tranquila. Ambos modos ajustan
+el nivel de voz antes de mezclar; el control de volumen y la normalización final
+se mantienen.
 
-Los tiempos de «música» incluyen síntesis y generación de bloques y forman parte
-del tiempo de mezcla. Cambiar estilo, tempo, volumen o activación invalida la caché de
-audio; reemplazar un clip con el mismo guion y configuración la conserva.
+La idea de componer con forma y motivo, en vez de repetir una frase, nació de ver gentle-stream, de Alan Buscaglia (Gentleman Programming). El código de esta app es propio y no usa el suyo.
+

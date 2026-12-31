@@ -69,7 +69,8 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
         try {
             val script = req.script()
             val cacheKey = renderKey(req, context)
-            val cached = LastRenderCache.find(context, cacheKey, req.replaceScene != null)
+            val visualKey = visualAudioKey(req, context)
+            val cached = LastRenderCache.find(context, visualKey, req.replaceScene != null)
             val visuals = visualKeys(req)
             val format = VideoFormat.of(script.aspect)
             val model = VoiceModel(context)
@@ -126,6 +127,7 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
             data class Line(
                 val file: File, val rate: Int, val count: Int, val seconds: Double, val words: List<Word>
             )
+            val voiceMeter = VoiceGain()
             val lines = try {
                 withContext(Dispatchers.Default) {
                     script.scenes.mapIndexed { i, scene ->
@@ -144,6 +146,7 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
                         DataOutputStream(file.outputStream().buffered()).use { out ->
                             pcm.samples.forEachIndexed { j, sample ->
                                 if (j % 4096 == 0) currentCoroutineContext().ensureActive()
+                                voiceMeter.add(sample)
                                 out.writeFloat(sample)
                             }
                         }
@@ -167,13 +170,27 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
             val normalized = File(dir, "normalized.pcm")
             val mixStart = clock.begin()
             val withMusic = req.settings.musicEnabled
+            val voiceGain = voiceMeter.gain()
+            val plan = if (withMusic && req.settings.musicKind == "compuesta") {
+                val beat = 60.0 / script.music.bpm
+                MusicComposer.compose(req.settings.effectiveGenre, script.music.bpm, req.effectiveSeed(),
+                    cuts.mapIndexed { i, cut ->
+                        ScoreScene((cut.length / beat).roundToInt(), cut.scene.type,
+                            MusicComposer.voiceWindows(cut.voiceStart, lines[i].seconds,
+                                cut.start + cut.length, lines[i].words))
+                    })
+            } else null
             progress(if (withMusic) "Música" else "Mezcla PCM", 0.30f)
             val levels = withContext(Dispatchers.IO) {
                 val coroutine = currentCoroutineContext()
                 val frameCount = (total * rate).roundToInt()
                 val musicStart = clock.begin()
-                val bed = if (withMusic) MusicBed(script.music.mood, script.music.bpm, total,
-                    cuts.map { it.start }, check = { coroutine.ensureActive() }) else null
+                val bed: MusicSource? = when {
+                    plan != null -> MusicSynth(plan, { coroutine.ensureActive() }, frameCount)
+                    withMusic -> MusicBed(script.music.mood, script.music.bpm, total,
+                        cuts.map { it.start }, check = { coroutine.ensureActive() })
+                    else -> null
+                }
                 if (bed != null) end("musica", musicStart)
                 val mixer = MusicMixer(req.settings.musicVolume)
                 val musicBlock = FloatArray(4096)
@@ -213,7 +230,7 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
                             val src = j.toDouble() * line.rate / rate
                             val l = src.toInt().coerceIn(0, samples.lastIndex)
                             val r = min(l + 1, samples.lastIndex)
-                            write((samples[l] + (samples[r] - samples[l]) * (src - l)).toFloat())
+                            write(((samples[l] + (samples[r] - samples[l]) * (src - l)) * voiceGain).toFloat())
                         }
                         line.file.delete()
                     }
@@ -238,10 +255,11 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
                 .build(), audio, format)
             wav.delete()
             end("codificacion_audio", ac)
-            return CachedAudio(cuts, voiceLabel, level, peak, timings.toList())
+            return CachedAudio(cuts, voiceLabel, level, peak, timings.toList(),
+                plan?.keyName.orEmpty(), plan?.mode.orEmpty(), plan?.tempo.orEmpty(), 20 * log10(voiceGain))
             }
             val audio = File(dir, "voice.mp4")
-            val audioData = if (cached != null) {
+            val audioData = if (cached != null && cached.key == cacheKey) {
                 withContext(Dispatchers.IO) { File(cached.dir, "voice.mp4").copyTo(audio) }
                 cached.audio
             } else prepareAudio()
@@ -283,6 +301,7 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
                 val priorParts = cached?.parts.orEmpty().filter { it.scene == input.scene.id }
                 if (cached != null && prior != null && input.scene.id != req.replaceScene &&
                     cached.visualKeys[input.scene.id] == visuals[input.scene.id] &&
+                    prior.durationMs == lengthMs &&
                     prior.clips.all { RenderReuse.allowed(it.credit, input.excluded) } &&
                     priorParts.isNotEmpty()) {
                     for (part in priorParts) {
@@ -296,6 +315,7 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
                     }
                     prior.clips.forEach { credits[it.credit.key] = it.credit; used += it.credit.key }
                     sceneResults += prior
+                    reusedScenes++
                     continue
                 }
                 while (offsetMs < lengthMs) {
@@ -437,10 +457,12 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
                 script.aspect, cuts.size, total, reusedScenes, thermalStages, req.settings.scriptEngine,
                 credits.values.toList(), sceneResults, pool.warnings.toList() + mixWarnings,
                 publicationText(script.title, credits.values.toList()), req.settings.musicEnabled,
-                script.music.mood, script.music.bpm, req.settings.musicVolume)
+                script.music.mood, script.music.bpm, req.settings.musicVolume,
+                req.settings.musicKind, req.settings.effectiveGenre, req.effectiveSeed(),
+                audioData.keyName, audioData.mode, audioData.tempo, audioData.voiceGainDb)
             withContext(Dispatchers.IO) {
                 if (StatFs(dir.path).availableBytes > 64L * 1024 * 1024) {
-                    LastRenderCache.store(context, dir, cacheKey, audioData, prepared, sceneResults, visuals)
+                    LastRenderCache.store(context, dir, cacheKey, visualKey, audioData, prepared, sceneResults, visuals)
                 }
             }
             return uri to measurement

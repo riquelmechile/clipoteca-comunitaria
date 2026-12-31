@@ -19,7 +19,12 @@ data class DraftSettings(
     val scriptEngine: String = "Sin IA",
     val musicEnabled: Boolean = true,
     val musicVolume: Double = 0.55,
-)
+    val musicKind: String = "compuesta",
+    val musicGenre: String = "",
+    val musicSeed: Int = 0,
+) {
+    val effectiveGenre get() = musicGenre.ifBlank { if (music.mood == "chill") "lofi" else music.mood }
+}
 data class Input(val scene: Scene, val source: Source=Source.BIBLIOTECA, val uri:Uri?=null,
                  val start:String="0", val motion:String="auto", val framing:String="cover", val search:String="", val excluded: Set<String> = emptySet(),
                  val searchTerms: Map<String, List<String>> = emptyMap())
@@ -37,6 +42,7 @@ data class Request(
     )
 
     fun script(): Script = rawScript().validateApp()
+    fun effectiveSeed(): Int = (listOf(settings.title) + inputs.map { it.scene.say }).hashCode() + settings.musicSeed
 }
 data class VoiceTiming(
     val line: String,
@@ -61,7 +67,10 @@ data class Measurement(val seconds:Map<String,Double>,val model:String,val andro
                        val warnings: List<String> = emptyList(),
                        val description: String = "",
                        val musicEnabled: Boolean = true, val musicMood: String = "upbeat",
-                       val musicBpm: Int = 120, val musicVolume: Double = 0.55)
+                       val musicBpm: Int = 120, val musicVolume: Double = 0.55,
+                       val musicKind: String = "simple", val musicGenre: String = "", val musicSeed: Int = 0,
+                       val musicKey: String = "", val musicMode: String = "", val musicTempo: String = "",
+                       val voiceGainDb: Double = 0.0)
 data class RenderState(val stage:String="", val running:Boolean=false,val progress:Float=0f,
                        val error:String?=null,val movie:Uri?=null,val measurement: Measurement? = null, val benchmark: VoiceBenchmark? = null)
 object RenderStore {
@@ -88,7 +97,11 @@ object RenderStore {
                 } ?: "Sin IA",
                 root["music_enabled"]?.jsonPrimitive?.booleanOrNull ?: true,
                 root["music_volume"]?.jsonPrimitive?.doubleOrNull?.takeIf { it in listOf(0.35, 0.55, 0.8) }
-                    ?: 0.55)
+                    ?: 0.55,
+                root["music_kind"]?.jsonPrimitive?.contentOrNull?.takeIf { it in listOf("simple", "compuesta") }
+                    ?: "compuesta",
+                root["music_genre"]?.jsonPrimitive?.contentOrNull?.takeIf { it == "ambient" } ?: "",
+                root["music_seed"]?.jsonPrimitive?.intOrNull ?: 0)
             inputs.value = script.scenes.mapIndexed { i, scene ->
                 val data = local[i].jsonObject
                 val source = Source.valueOf(data.getValue("source").jsonPrimitive.content)
@@ -115,6 +128,9 @@ object RenderStore {
             put("script_engine", settings.value.scriptEngine)
             put("music_enabled", settings.value.musicEnabled)
             put("music_volume", settings.value.musicVolume)
+            put("music_kind", settings.value.musicKind)
+            put("music_genre", settings.value.musicGenre)
+            put("music_seed", settings.value.musicSeed)
             putJsonArray("local") {
                 request.inputs.forEach { input ->
                     add(buildJsonObject {

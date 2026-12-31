@@ -115,7 +115,7 @@ class Library(private val context: Context) : FuenteClips {
             connection.readTimeout = 20000
             connection.setRequestProperty("User-Agent", STOCK_USER_AGENT)
             when (val status = connection.responseCode) {
-                401, 403 -> throw StockError("Clave inválida o sin permisos")
+                401, 403 -> throw StockError("La biblioteca rechazó la consulta (HTTP $status)")
                 429 -> throw StockError("Límite de peticiones alcanzado")
                 200 -> connection.inputStream.use { copyBounded(it, response, 1024 * 1024) }
                 else -> throw StockError("La biblioteca rechazó la consulta (HTTP $status)")

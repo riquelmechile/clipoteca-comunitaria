@@ -182,11 +182,17 @@ internal fun ScriptScreen(
             Text("Con música", modifier = Modifier.weight(1f))
             Switch(settings.musicEnabled, { saveSettings(settings.copy(musicEnabled = it)) }, enabled = enabled)
         }
-        Choice("Estilo", listOf("Animada", "Tranquila", "Épica"),
-            when (settings.music.mood) { "chill" -> "Tranquila"; "epic" -> "Épica"; else -> "Animada" },
-            enabled) {
-            val mood = when (it) { "Tranquila" -> "chill"; "Épica" -> "epic"; else -> "upbeat" }
-            saveSettings(settings.copy(music = settings.music.copy(mood = mood)))
+        Choice("Música", listOf("Compuesta", "Simple"),
+            if (settings.musicKind == "simple") "Simple" else "Compuesta", enabled) {
+            saveSettings(settings.copy(musicKind = if (it == "Simple") "simple" else "compuesta"))
+        }
+        Choice("Estilo", listOf("Animada", "Tranquila", "Épica", "Ambiental"),
+            when (settings.effectiveGenre) {
+                "ambient" -> "Ambiental"; "lofi" -> "Tranquila"; "epic" -> "Épica"; else -> "Animada"
+            }, enabled) {
+            val mood = when (it) { "Tranquila", "Ambiental" -> "chill"; "Épica" -> "epic"; else -> "upbeat" }
+            saveSettings(settings.copy(music = settings.music.copy(mood = mood),
+                musicGenre = if (it == "Ambiental") "ambient" else ""))
         }
         Text("Tempo: ${settings.music.bpm} BPM")
         Slider(settings.music.bpm.toFloat(), {

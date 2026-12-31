@@ -97,6 +97,15 @@ internal fun VideoScreen(
                                 .putString(movie.toString(), text).apply()
                         }, notice)
                         val last = RenderStore.lastRequest
+                        if (m.musicEnabled && m.musicKind == "compuesta" && last != null) {
+                            Button(enabled = canRender && last.inputs == inputs && last.settings == settings,
+                                onClick = {
+                                    val next = last.settings.copy(musicSeed = last.settings.musicSeed + 1)
+                                    RenderStore.settings.value = next
+                                    RenderStore.save(context)
+                                    launch(last.copy(settings = next, replaceScene = ""))
+                                }) { Text("Otra música") }
+                        }
                         ScenesPanel(movie, m.scenes, canRender && last != null, own = { scene, uri ->
                             if (last == null || last.inputs != inputs || last.settings != settings) {
                                 notice("El guion cambió. Crea el video del borrador antes de cambiar un medio.")
@@ -159,9 +168,17 @@ internal fun VideoScreen(
                     }
                     Text("Motor de guion: " + m.scriptEngine)
                     Text("Motor de voz: " + m.voice)
-                    val mood = when (m.musicMood) { "chill" -> "Tranquila"; "epic" -> "Épica"; else -> "Animada" }
+                    val mood = when (m.musicGenre) {
+                        "ambient" -> "Ambiental"; "lofi" -> "Tranquila"; "epic" -> "Épica"; else -> "Animada"
+                    }
                     val volume = when (m.musicVolume) { 0.35 -> "Suave"; 0.8 -> "Fuerte"; else -> "Normal" }
-                    Text(if (m.musicEnabled) "Música: $mood · ${m.musicBpm} BPM · $volume" else "Música: no")
+                    Text(if (m.musicEnabled) "Música: ${m.musicKind} · $mood · ${m.musicBpm} BPM · $volume"
+                        else "Música: no")
+                    if (m.musicEnabled) {
+                        Text("Tonalidad: ${m.musicKey} ${m.musicMode} · Tempo: ${m.musicTempo}")
+                        Text("Semilla: ${m.musicSeed}")
+                    }
+                    Text("Ganancia de voz: ${uiDecimal(m.voiceGainDb)} dB")
                     m.warnings.filter { it.startsWith("Mezcla:") }.forEach {
                         Text(it, color = MaterialTheme.colorScheme.error)
                     }
@@ -282,6 +299,13 @@ private fun share(context: Context, m: Measurement) {
         put("music_style", m.musicMood)
         put("music_bpm", m.musicBpm)
         put("music_volume", m.musicVolume)
+        put("music_kind", m.musicKind)
+        put("music_genre", m.musicGenre)
+        put("music_seed", m.musicSeed)
+        put("music_key", m.musicKey)
+        put("music_mode", m.musicMode)
+        put("music_tempo", m.musicTempo)
+        put("voice_gain_db", m.voiceGainDb)
         put("script_engine", m.scriptEngine)
         putJsonArray("credits") {
             m.credits.forEach { add(Json.encodeToJsonElement(ClipCredit.serializer(), it)) }

@@ -10,7 +10,7 @@ class MusicBed(
     total: Double,
     sceneStarts: List<Double>,
     private val check: () -> Unit = {},
-) {
+) : MusicSource {
     companion object {
         const val RATE = 48000
         private const val MASTER = 0.8
@@ -49,7 +49,7 @@ class MusicBed(
         require(sceneStarts.zipWithNext().all { (a, b) -> a <= b })
     }
 
-    val sampleCount = frames(total)
+    override val sampleCount = frames(total)
     private val beat = 60.0 / bpm
     private val period = frames(beat * 16)
     private val keysAndHat = FloatArray(period)
@@ -149,7 +149,7 @@ class MusicBed(
         velocity: Double, soft: Boolean, wrap: Boolean,
     ) {
         for (midi in notes) {
-            note(target, at, midi, hold, score.keys * velocity / sqrt(notes.size.toDouble()),
+            note(target, at, midi, hold, score.keys * velocity,
                 if (soft) 0.05 else 0.005, 0.25, 0.15, 0.3, false, false, wrap)
         }
     }
@@ -197,7 +197,7 @@ class MusicBed(
      * Fill a caller-owned block at an absolute sample offset. Layers are circular (including tails),
      * so the 16-beat phrase repeats without resetting oscillator tails at its boundary.
      */
-    fun fill(start: Int, destination: FloatArray, count: Int = destination.size) {
+    override fun fill(start: Int, destination: FloatArray, count: Int) {
         require(start >= 0 && count in 0..destination.size && start <= sampleCount - count)
         check()
         val fade = frames(0.005)
