@@ -264,7 +264,8 @@ private fun SceneLine(input: Input, aspect: String, start: Double, first: Boolea
         }
         Column(Modifier.weight(1f).padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(clockTime(start), color = Bruma, style = Cifra)
+                // The typeface has no tabular figures: the width is reserved so titles line up.
+                Text(clockTime(start), Modifier.widthIn(min = 40.dp), color = Bruma, style = Cifra)
                 Text(input.scene.title.ifBlank { "Sin título" }, style = MaterialTheme.typography.titleMedium)
             }
             Text(input.scene.say.ifBlank { "Sin narración" }, color = Bruma, maxLines = 3, overflow = TextOverflow.Ellipsis)

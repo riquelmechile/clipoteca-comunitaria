@@ -19,10 +19,17 @@ La selección también cambia el peso del texto. Controles con objetivos táctil
 Los campos tienen esquinas de 20 dp; botones y chips, píldora; fotogramas, 6 dp; hojas, 28 dp.
 
 ## Tipografía
-Cartel se define una vez, con sans-serif-condensed negrita del sistema: displaySmall 44/46 sp,
-headlineLarge 40/42 sp, titleLarge 24/28 sp. Cifra 18/22 sp con números tabulares; el contador
-de duración usa Cartel a 34 sp. Los demás textos usan la sans del sistema. «Duración» y «Formato»
-del inicio son etiquetas chicas en Bruma, para que la pregunta sea el único texto grande.
+Cartel es Big Shoulders Display ExtraBold, incluida en la app
+(`res/font/big_shoulders_display_extrabold.ttf`, SIL Open Font License 1.1; origen en
+`android/third_party/big-shoulders/`). Se define una vez en `ClipotecaTheme.kt`: displaySmall
+44/46 sp, headlineLarge 40/42 sp, titleLarge 24/28 sp, Cifra 18/22 sp y el contador de duración
+a 34 sp. Los demás textos usan la sans del sistema. Se eligió por su aire de cartelera y claqueta
+y por sus cifras, comparándola en una hoja con Bricolage Grotesque, Anybody y Archivo.
+«Duración» y «Formato» del inicio son etiquetas chicas en Bruma, para que la pregunta sea el
+único texto grande.
+
+Big Shoulders no trae cifras tabulares (el 1 es más angosto). Por eso el código de tiempo de
+cada escena reserva 40 dp de ancho mínimo, para que los títulos queden alineados.
 
 ## Marca
 Triángulo de reproducción cortado en tres clips, grilla de 108 unidades:
@@ -51,7 +58,8 @@ cuando está listo y avisos plegables en Bruma. Las miniaturas de escenas usan p
 
 ## Alcance y verificación
 Sin cambios en búsqueda, render, guion (motor), voz, generador (motor) ni actualizador (motor).
-Sin tema claro, onboarding, nuevas dependencias, fuentes o binarios, ni fusión de Ajustes y Acerca.
+Sin tema claro, onboarding, dependencias nuevas ni fusión de Ajustes y Acerca. La única fuente
+incluida es la de los títulos.
 En Video listo la acción principal es «Publicar video», que abre el selector del sistema sin
 asumir una red social instalada; las apps instaladas siguen debajo como atajos («O directo en»).
 Cuando «Crear video» parte desde el inicio, la hoja del guion se cierra sola al lanzar el video;

@@ -1,11 +1,11 @@
 package io.github.riquelmechile.clipoteca
 
-import android.graphics.Typeface
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -33,7 +33,11 @@ private val colors = darkColorScheme(
     surfaceContainerHigh = TintaAlta, surfaceContainerHighest = TintaAlta,
     outline = Marco, outlineVariant = Marco, error = Coral, onError = Noche,
 )
-internal val Cartel = FontFamily(Typeface.create("sans-serif-condensed", Typeface.BOLD))
+// Big Shoulders Display ExtraBold (OFL, see android/third_party/big-shoulders): titles and figures.
+internal val Cartel = FontFamily(
+    Font(R.font.big_shoulders_display_extrabold, FontWeight.Bold),
+    Font(R.font.big_shoulders_display_extrabold, FontWeight.ExtraBold),
+)
 internal val Cifra = TextStyle(fontFamily = Cartel, fontWeight = FontWeight.Bold, fontSize = 18.sp, lineHeight = 22.sp, fontFeatureSettings = "tnum")
 private val type = Typography(
     displaySmall = TextStyle(fontFamily = Cartel, fontWeight = FontWeight.Bold, fontSize = 44.sp, lineHeight = 46.sp, fontFeatureSettings = "tnum"),
