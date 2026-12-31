@@ -28,7 +28,8 @@ data class DraftSettings(
 }
 data class Input(val scene: Scene, val source: Source=Source.BIBLIOTECA, val uri:Uri?=null,
                  val start:String="0", val motion:String="auto", val framing:String="cover", val search:String="", val excluded: Set<String> = emptySet(),
-                 val searchTerms: Map<String, List<String>> = emptyMap())
+                 val searchTerms: Map<String, List<String>> = emptyMap(),
+                  val generatedPrompt: String? = null, val generatedSeed: Long? = null)
 data class Request(
     val inputs: List<Input>,
     val allowSilence: Boolean = false,
@@ -120,7 +121,8 @@ object RenderStore {
                         (it as? JsonPrimitive)?.contentOrNull
                     }.toSet(), (data["search_terms"] as? JsonObject)?.mapValues { (_, value) ->
                         (value as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
-                    }.orEmpty())
+                    }.orEmpty(), data["generated_prompt"]?.jsonPrimitive?.contentOrNull,
+                    data["generated_seed"]?.jsonPrimitive?.longOrNull)
             }
         } catch (_: Exception) {
             draftError = "No se pudo recuperar el borrador anterior"
@@ -142,6 +144,8 @@ object RenderStore {
                 request.inputs.forEach { input ->
                     add(buildJsonObject {
                         put("source", input.source.name)
+                        input.generatedPrompt?.let { put("generated_prompt", it) }
+                        input.generatedSeed?.let { put("generated_seed", it) }
                         put("uri", input.uri?.toString()?.let { JsonPrimitive(it) } ?: JsonNull)
                         put("start", input.start)
                         put("motion", input.motion)

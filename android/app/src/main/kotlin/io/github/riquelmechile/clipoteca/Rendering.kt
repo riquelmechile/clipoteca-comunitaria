@@ -765,7 +765,12 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
                     video += EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(intermediate)))
                         .setRemoveAudio(true).setFrameRate(30)
                         .setEffects(Effects(emptyList(), listOf(overlay))).build()
-                    val credit = previous?.credit
+                    val credit = previous?.credit ?: input.generatedPrompt?.let { prompt ->
+                        ClipCredit(GENERATED_CREDIT, input.uri.toString(), author = "Qualcomm AI Research",
+                            license = "BSD-3-Clause-Clear; licencia de IA responsable de Qualcomm",
+                            generatedPrompt = prompt, generatedSeed = input.generatedSeed)
+                    }
+                    if (credit != null) credits[credit.key] = credit
                     if (credit != null) sceneClips += SceneClip(credit,
                         (cut.start * 1000).roundToLong() + offsetMs, ms,
                         previous?.relevance?.score, previous?.relevance?.matched.orEmpty(),

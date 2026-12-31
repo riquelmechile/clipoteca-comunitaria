@@ -12,6 +12,8 @@ data class ClipCredit(
     val page: String = "",
     val origin: String = "",
     val license: String = "",
+    val generatedPrompt: String? = null,
+    val generatedSeed: Long? = null,
 ) {
     val key: String get() = source + ":" + id
 }

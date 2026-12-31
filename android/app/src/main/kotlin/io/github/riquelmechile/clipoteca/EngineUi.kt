@@ -134,6 +134,7 @@ internal fun EnginesPanel(
         Text("Clips", style = MaterialTheme.typography.titleLarge)
         StockPanel(settings, enabled)
         VisualReviewPanel(settings, enabled, onChange)
+        GeneratorModels(settings)
     }
     sheet?.let { id ->
         val label = when (id) {

@@ -67,16 +67,18 @@ internal fun PublishPanel(
         change(text)
     }
     fun shareTo(pkg: String?) {
+        val publication = if (measurement.credits.any { it.generatedPrompt != null })
+            description + "\n\nContenido con escenas generadas por IA (Neodragon)." else description
         val send = Intent(Intent.ACTION_SEND).setType("video/mp4").apply {
             putExtra(Intent.EXTRA_STREAM, movie)
-            putExtra(Intent.EXTRA_TEXT, description)
+            putExtra(Intent.EXTRA_TEXT, publication)
             clipData = ClipData.newRawUri("Video Clipoteca", movie)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             if (pkg != null) setPackage(pkg)
         }
         try {
             context.getSystemService(ClipboardManager::class.java)
-                ?.setPrimaryClip(ClipData.newPlainText("Descripción", description))
+                ?.setPrimaryClip(ClipData.newPlainText("Descripción", publication))
             context.startActivity(if (pkg == null) Intent.createChooser(send, "Publicar video") else send)
             if (pkg != null) android.widget.Toast.makeText(context,
                 "Descripción copiada: pégala al publicar", android.widget.Toast.LENGTH_LONG).show()
@@ -86,6 +88,7 @@ internal fun PublishPanel(
     }
     var editing by rememberSaveable { mutableStateOf(false) }
     Text("Publicar en", style = MaterialTheme.typography.titleLarge)
+    if (measurement.credits.any { it.generatedPrompt != null }) Text(GENERATED_NOTICE, color = Ambar)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         targets.forEach { (name, pkg) ->
             OutlinedButton(onClick = { shareTo(pkg) }) { Text(name) }

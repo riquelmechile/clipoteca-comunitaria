@@ -33,6 +33,7 @@ class RenderService:Service(){
         RenderStore.state.value = previous.copy(stage = "Iniciando", running = true, error = null)
         job=scope.launch{
             try {
+                withContext(Dispatchers.IO) { PhoneGenerator.release() }
                 val progress: (String, Float) -> Unit = { label, p ->
                     RenderStore.state.value = previous.copy(stage = label, running = true, progress = p, error = null)
                     manager.notify(1, notification(label, p))

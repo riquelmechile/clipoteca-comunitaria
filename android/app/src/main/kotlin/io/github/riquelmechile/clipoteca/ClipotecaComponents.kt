@@ -55,6 +55,10 @@ internal fun ClipIcon(name: String, description: String? = null, color: Color = 
                     moveTo(10*u, 8*u); lineTo(16*u, 12*u); lineTo(10*u, 16*u); close()
                 }, color)
             }
+            "Generar" -> {
+                line(12f, 2f, 12f, 22f); line(2f, 12f, 22f, 12f)
+                line(5f, 5f, 19f, 19f); line(5f, 19f, 19f, 5f)
+            }
             "Motores" -> for ((y, x) in listOf(5f to 8f, 12f to 16f, 19f to 10f)) {
                 line(3f, y, 21f, y)
                 drawCircle(color, 3*u, Offset(x*u, y*u))

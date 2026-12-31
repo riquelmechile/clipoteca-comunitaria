@@ -48,6 +48,7 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
         )
         RenderStore.initialize(applicationContext)
+        GeneratorStore.cleanup(applicationContext)
         UpdateStore.initialize(applicationContext)
         scheduleUpdateChecks(applicationContext)
         setContent {
@@ -71,7 +72,13 @@ private fun App(resumeCount: Int){
     val inputs by RenderStore.inputs.collectAsState()
     val settings by RenderStore.settings.collectAsState()
     val update by UpdateStore.state.collectAsState()
-    val canRender = !state.running && !update.busy
+    val generator by GeneratorStore.state.collectAsState()
+    val canRender = !state.running && !update.busy && !generator.generating
+    DisposableEffect(generator.generating) {
+        val window = (context as? ComponentActivity)?.window
+        if (generator.generating) window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        onDispose { window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
+    }
     var tab by rememberSaveable { mutableStateOf("Guion") }
     var notice by rememberSaveable { mutableStateOf(RenderStore.draftError) }
     var paste by rememberSaveable { mutableStateOf<String?>(null) }
@@ -92,9 +99,14 @@ private fun App(resumeCount: Int){
         RenderStore.save(context)
     }
     val notification = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    LaunchedEffect(generator.busy) {
+        if (generator.busy && Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
+            notification.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
     var consent by remember { mutableStateOf<Request?>(null) }
     fun launch(request: Request) {
-        if (RenderStore.state.value.running || UpdateStore.state.value.busy) return
+        if (RenderStore.state.value.running || UpdateStore.state.value.busy || GeneratorStore.state.value.generating) return
         try {
             RenderStore.pending = request
             RenderStore.state.value = RenderStore.state.value.copy(stage = "Iniciando", running = true, error = null)
@@ -122,7 +134,8 @@ private fun App(resumeCount: Int){
         if (state.running) tab = "Video"
         else if (state.movie != null || state.benchmark != null) tab = "Video"
     }
-    val destinations = listOf("Guion", "Video", "Motores", "Acerca")
+    val destinations = listOf("Guion", "Video") +
+        (if (PhoneGenerator.chipSupported()) listOf("Generar") else emptyList()) + listOf("Motores", "Acerca")
     val navColors = NavigationBarItemDefaults.colors(
         selectedIconColor = Menta, selectedTextColor = Menta, indicatorColor = Marco,
         unselectedIconColor = Bruma, unselectedTextColor = Bruma,
@@ -174,12 +187,13 @@ private fun App(resumeCount: Int){
                             )
                             "Video" -> VideoScreen(
                                 state, inputs, settings, engines, canRender, wide, { saveInputs(it) },
-                                { launch(it) }, { notice = it }, { tab = "Guion" },
+                                { launch(it) }, { notice = it }, { tab = "Guion" }, { tab = "Motores" },
                             )
+                            "Generar" -> GeneratorScreen(engines) { tab = "Motores" }
                             "Motores" -> EnginesPanel(engines, canRender, resumeCount) {
                                 voiceEngine = engines.voiceDefault()
                             }
-                            "Acerca" -> AboutScreen(update, state.running, canRender) { notice = it }
+                            "Acerca" -> AboutScreen(update, state.running || generator.generating, canRender) { notice = it }
                         }
                     }
                 }

@@ -39,7 +39,7 @@ import java.io.File
 internal fun VideoScreen(
     state: RenderState, inputs: List<Input>, settings: DraftSettings, engines: EngineSettings,
     canRender: Boolean, wide: Boolean, saveInputs: (List<Input>) -> Unit,
-    launch: (Request) -> Unit, notice: (String) -> Unit, goToScript: () -> Unit,
+    launch: (Request) -> Unit, notice: (String) -> Unit, goToScript: () -> Unit, goToModels: () -> Unit,
 ) {
     val context = LocalContext.current
     var technical by rememberSaveable { mutableStateOf(false) }
@@ -90,6 +90,7 @@ internal fun VideoScreen(
                         style = MaterialTheme.typography.titleLarge)
                     Text("${clockTime(m.duration)}, ${m.aspect}, ${uiDecimal(m.bytes / 1048576.0)} MiB")
                     Text("Guardado en Películas, carpeta Clipoteca", color = Bruma)
+                    if (m.credits.any { it.generatedPrompt != null }) Text(GENERATED_NOTICE, color = Ambar)
                     if (m.quality.isNotEmpty()) {
                         Text("Control de calidad: ${m.quality.count { it.passed }} de ${m.quality.size}",
                             color = if (m.quality.all { it.passed }) Bruma else MaterialTheme.colorScheme.error)
@@ -126,11 +127,30 @@ internal fun VideoScreen(
                                     val source = if (type.startsWith("image/")) Source.FOTO else Source.VIDEO
                                     val next = inputs.map { input ->
                                         if (input.scene.id == scene.id) input.copy(source = source, uri = uri,
-                                            start = "0", excluded = emptySet()) else input
+                                            start = "0", excluded = emptySet(), generatedPrompt = null, generatedSeed = null) else input
                                     }
                                     saveInputs(next)
                                     launch(last.copy(inputs = next, replaceScene = scene.id))
                                 }
+                            }
+                        }, goToModels = goToModels, generated = { scene, result ->
+                            val current = RenderStore.lastRequest
+                            if (current == null || current != last || current.inputs != RenderStore.inputs.value ||
+                                current.settings != RenderStore.settings.value || !canRender) {
+                                notice("El guion cambió. Crea el video del borrador antes de cambiar un medio.")
+                            } else {
+                                try {
+                                    val uri = result.uri(context)
+                                    val next = inputs.map { input ->
+                                        if (input.scene.id == scene.id) input.copy(
+                                            source = if (result.request.video) Source.VIDEO else Source.FOTO,
+                                            uri = uri, start = "0", excluded = emptySet(),
+                                            generatedPrompt = result.request.prompt, generatedSeed = result.request.seed) else input
+                                    }
+                                    saveInputs(next)
+                                    GeneratorStore.discard()
+                                    launch(current.copy(inputs = next, replaceScene = scene.id))
+                                } catch (e: Exception) { notice(e.message ?: "No se pudo usar el medio") }
                             }
                         }) { scene ->
                             val original = last ?: return@ScenesPanel
@@ -142,7 +162,7 @@ internal fun VideoScreen(
                             val next = inputs.map { input ->
                                 if (input.scene.id == scene.id) {
                                     if (input.source != Source.BIBLIOTECA) input.copy(source = Source.BIBLIOTECA,
-                                        uri = null, excluded = emptySet(), search = input.search.ifBlank {
+                                        uri = null, excluded = emptySet(), generatedPrompt = null, generatedSeed = null, search = input.search.ifBlank {
                                             input.scene.title.ifBlank { "paisaje" }
                                         }) else input.copy(excluded = RenderReuse.discard(input.excluded, scene.clips))
                                 } else input
@@ -267,16 +287,16 @@ internal fun VideoScreen(
 
 @androidx.annotation.OptIn(UnstableApi::class)
 @Composable
-private fun VideoPlayer(uri: Uri, aspect: String){
+internal fun VideoPlayer(uri: Uri, aspect: String, loop: Boolean = false){
     val context=LocalContext.current
     val player = remember(uri) {
-        ExoPlayer.Builder(context).build().apply { setMediaItem(MediaItem.fromUri(uri)); prepare() }
+        ExoPlayer.Builder(context).build().apply { setMediaItem(MediaItem.fromUri(uri)); if (loop) { repeatMode = androidx.media3.common.Player.REPEAT_MODE_ONE; playWhenReady = true }; prepare() }
     }
     DisposableEffect(player){onDispose{player.release()}}
     AndroidView(
         factory = { PlayerView(it).apply { this.player = player } }, update = { it.player = player },
         modifier = Modifier.widthIn(max = if (aspect == "9:16") 248.dp else 440.dp)
-            .fillMaxWidth().aspectRatio(if (aspect == "9:16") 9f / 16 else if (aspect == "16:9") 16f / 9 else 1f),
+            .fillMaxWidth().aspectRatio(if (aspect == "9:16") 9f / 16 else if (aspect == "16:9") 16f / 9 else if (aspect == "16:10") 1.6f else 1f),
     )
 }
 @Composable

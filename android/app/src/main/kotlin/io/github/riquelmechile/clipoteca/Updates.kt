@@ -195,7 +195,7 @@ internal object UpdateStore {
     fun start(context: Context) {
         val app = context.applicationContext
         val feed = state.value.feed ?: return
-        if (state.value.busy || RenderStore.state.value.running) return
+        if (state.value.busy || RenderStore.state.value.running || GeneratorStore.state.value.generating) return
         if (!app.packageManager.canRequestPackageInstalls()) {
             state.update {
                 it.copy(error = "Permite instalar aplicaciones de esta fuente para actualizar Clipoteca.")
@@ -212,7 +212,7 @@ internal object UpdateStore {
                     }
                 }
                 currentCoroutineContext().ensureActive()
-                kotlin.check(!RenderStore.state.value.running) { "Hay un render o medición en curso" }
+                kotlin.check(!RenderStore.state.value.running && !GeneratorStore.state.value.generating) { "Hay un render o medición en curso" }
                 state.update { it.copy(downloading = false, installing = true) }
                 withContext(Dispatchers.IO) { installApk(app, apk, feed) }
             } catch (e: CancellationException) {

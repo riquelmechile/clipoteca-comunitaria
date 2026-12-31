@@ -69,6 +69,10 @@ Los modelos cargados ocupan memoria del teléfono (hasta unos 3 GB después de g
 imágenes). `PhoneGenerator.release()` la devuelve; hay que llamarlo al terminar una tanda
 y antes de renderizar.
 
+## En la app
+
+La pestaña Generar aparece en dispositivos compatibles. Motores muestra los paquetes y exige aceptar las condiciones antes de descargarlos. Un servicio en primer plano mantiene el trabajo al cambiar de pestaña o plegar el teléfono, con progreso y cancelación. El texto puede traducirse con el motor de guion configurado y editarse; si no está disponible se conserva el original. La hoja de escena propone términos en inglés o el título traducido y permite usar el resultado como medio propio mediante FileProvider. Se guarda texto y semilla en el borrador y créditos del render; Publicar advierte que debe declararse la generación por IA. Los archivos privados no usados por el borrador se eliminan al abrir la app tras siete días. No se modifica el motor ni se añade una dependencia.
+
 ## Sin comprobar todavía
 
 Dentro de Clipoteca no se ha generado nada en un teléfono: lo medido es con la app de

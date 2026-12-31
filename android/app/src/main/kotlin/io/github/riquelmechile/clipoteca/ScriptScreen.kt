@@ -287,7 +287,7 @@ private fun SceneEditor(
             runCatching {
                 context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
-            update(input.copy(uri = uri))
+            update(input.copy(uri = uri, generatedPrompt = null, generatedSeed = null))
         }
     }
     Text("Duración estimada: ${uiDecimal(estimate)} s", color = Bruma)
@@ -317,7 +317,7 @@ private fun SceneEditor(
         label = { Text("Subtítulo") }, enabled = enabled, modifier = Modifier.fillMaxWidth(),
     )
     Choice("Fuente", Source.entries.map { it.label }, input.source.label, enabled) { label ->
-        update(input.copy(source = Source.entries.first { it.label == label }, uri = null))
+        update(input.copy(source = Source.entries.first { it.label == label }, uri = null, generatedPrompt = null, generatedSeed = null))
     }
     if (input.source == Source.BIBLIOTECA) {
         OutlinedTextField(input.search, {

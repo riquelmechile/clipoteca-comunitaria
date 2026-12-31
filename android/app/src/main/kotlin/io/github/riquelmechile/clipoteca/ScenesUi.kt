@@ -35,7 +35,8 @@ import kotlinx.coroutines.withContext
 @Composable
 internal fun ScenesPanel(
     movie: Uri, scenes: List<SceneResult>, enabled: Boolean,
-    own: (SceneResult, Uri) -> Unit, replace: (SceneResult) -> Unit,
+    own: (SceneResult, Uri) -> Unit, goToModels: () -> Unit,
+    generated: (SceneResult, GeneratedResult) -> Unit, replace: (SceneResult) -> Unit,
 ) {
     if (scenes.isEmpty()) return
     val context = LocalContext.current
@@ -120,5 +121,9 @@ internal fun ScenesPanel(
         OutlinedButton(enabled = enabled, onClick = {
             picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
         }) { Text(if (scene.replaceable) "Usar foto o video mío" else "Cambiar medio") }
+        SceneGenerator(scene, enabled, goToModels) { result ->
+            selected = null
+            generated(scene, result)
+        }
     }
 }
