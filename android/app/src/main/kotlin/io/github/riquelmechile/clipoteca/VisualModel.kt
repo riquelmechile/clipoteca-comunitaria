@@ -292,8 +292,11 @@ internal class VisualReviewer(context: Context) : AutoCloseable {
 
     fun disable(e: Throwable) {
         failed = true
-        warning = "Revisión visual desactivada en este render: " +
-            (e.cause?.javaClass?.simpleName ?: e.javaClass.simpleName)
+        // The class name alone did not say why the native library would not load.
+        val cause = e.cause ?: e
+        val detail = cause.message?.lineSequence()?.firstOrNull()?.trim()?.take(160).orEmpty()
+        warning = "Revisión visual desactivada en este render: " + cause.javaClass.simpleName +
+            if (detail.isBlank()) "" else " ($detail)"
     }
 
     override fun close() {

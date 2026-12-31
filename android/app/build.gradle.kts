@@ -70,6 +70,18 @@ val fetchQnn = tasks.register<Exec>("fetchQnn") {
 }
 tasks.named("preBuild") { dependsOn(fetchQnn) }
 
+// The Java binding of ONNX Runtime. Maven only has 1.28.0, whose JNI library asks for symbols tagged
+// VERS_1.28.0, while the one libonnxruntime.so the app ships (1.28.2, inside sherpa-onnx) tags them
+// VERS_1.28.2: Android refuses to load the pair. tools/fetch_onnx_java.py fetches the AAR with a
+// pinned SHA-256 and rewrites that one tag.
+val onnxJavaAar = layout.buildDirectory.file("verified/onnxruntime-android-1.28.0-vers-1.28.2.aar")
+val fetchOnnxJava = tasks.register<Exec>("fetchOnnxJava") {
+    val script = rootProject.file("tools/fetch_onnx_java.py")
+    inputs.file(script)
+    outputs.file(onnxJavaAar)
+    commandLine("python3", "-I", script.absolutePath, onnxJavaAar.get().asFile.absolutePath)
+}
+
 val buildNumberText = providers.gradleProperty("versionCode")
     .orElse(providers.environmentVariable("GITHUB_RUN_NUMBER"))
     .orElse("1").get()
@@ -123,7 +135,6 @@ android {
         // Building native code brings the NDK, and with it the packager would start rewriting
         // the libraries that arrive already built. They ship exactly as their vendors made them.
         jniLibs.keepDebugSymbols += setOf("**/libQnn*.so", "**/libonnxruntime*.so", "**/libsherpa-onnx-jni.so")
-        jniLibs.pickFirsts += "**/libonnxruntime.so"
         jniLibs.excludes += setOf("**/libsherpa-onnx-c-api.so", "**/libsherpa-onnx-cxx-api.so")
     }
     buildFeatures {
@@ -145,7 +156,7 @@ android {
 }
 dependencies {
     implementation(project(":core"))
-    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.28.0")
+    implementation(files(onnxJavaAar).builtBy(fetchOnnxJava))
     implementation(files(sherpaAar).builtBy(fetchSherpa))
     implementation("org.apache.commons:commons-compress:1.28.0")
     implementation(libs.serialization)
@@ -181,6 +192,14 @@ val checkNoEspeak = tasks.register("checkNoEspeak") {
                 val natives = entries.filter { it.name.endsWith(".so") }
                 check(natives.any { it.name == "lib/arm64-v8a/libsherpa-onnx-jni.so" })
                 check(natives.any { it.name == "lib/arm64-v8a/libonnxruntime.so" })
+                // With the stock 1.28.0 JNI library the app builds and the visual review dies on the
+                // phone with UnsatisfiedLinkError, so the installer is checked for the rebound one.
+                val binding = entries.single { it.name == "lib/arm64-v8a/libonnxruntime4j_jni.so" }
+                val bindingDigest = MessageDigest.getInstance("SHA-256")
+                    .digest(zip.getInputStream(binding).use { it.readBytes() }).joinToString("") { "%02x".format(it) }
+                check(bindingDigest == "784122ee634945519cadf68a1a84ed27110ea09900efc2eb1bc6b28bdc69a1c7") {
+                    "libonnxruntime4j_jni.so is not the one bound to VERS_1.28.2"
+                }
                 check(entries.none { entry -> markers.any { entry.name.contains(it, ignoreCase = true) } })
                 natives.forEach { entry ->
                     check(entry.name.startsWith("lib/arm64-v8a/")) { "Unexpected ABI: " + entry.name }

@@ -38,6 +38,14 @@ tokenizador de Kotlin da los mismos identificadores que la librería de referenc
 En Motores → Clips se puede descargar CLIP ViT-B/32 (156 MB; requiere 400 MB libres).
 Está apagado por defecto; no descarga nada por sí solo. Respeta el ajuste solo con Wi-Fi.
 CLIP y ONNX Runtime se ejecutan en CPU local, sin enviar cuadros ni texto a un servidor.
+
+La app lleva una sola `libonnxruntime.so`, la 1.28.2 que viene con sherpa-onnx. El enlace Java de ONNX
+Runtime solo existe en Maven como 1.28.0, y su biblioteca JNI pide los símbolos con la etiqueta
+`VERS_1.28.0`, mientras la 1.28.2 los exporta como `VERS_1.28.2`: Android se niega a cargar ese par
+(`UnsatisfiedLinkError`; así falló la revisión visual en el teléfono hasta la 0.1.63).
+`android/tools/fetch_onnx_java.py` baja el AAR con SHA-256 fijado y cambia esa única etiqueta (dos bytes),
+y la compilación comprueba que el instalador lleve la biblioteca corregida. Si la revisión visual no
+puede arrancar, el aviso ahora incluye el motivo que entrega el sistema.
 Se usan hasta 12 cuadros en los primeros 120 s, con un tope de espera de 3 s para la
 decodificación compartida con la inspección de imagen. En WebM/Matroska se descartan
 cuadros clave iguales. La reducción de tamaño usa el filtro de Android (no bicúbico).
