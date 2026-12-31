@@ -56,7 +56,7 @@ internal class VisualModel(private val context: Context) {
         if (EngineSettings(context).get("stock", "wifiOnly", "true") != "true") return
         val manager = context.getSystemService(ConnectivityManager::class.java)
         val network = manager?.activeNetwork
-        check(network != null && manager.getNetworkCapabilities(network)
+        check(network != null && manager?.getNetworkCapabilities(network)
             ?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true) {
             "Descarga solo con Wi-Fi: conecta el teléfono a Wi-Fi"
         }
@@ -161,13 +161,18 @@ internal class VisualReviewer(context: Context) : AutoCloseable {
     val active get() = enabled && !failed
     var warning: String? = null
         private set
-    private val worker = Executors.newSingleThreadExecutor { task ->
-        Thread(task, "visual-review").apply { isDaemon = true }
+    private val workerHolder = lazy {
+        Executors.newSingleThreadExecutor { task -> Thread(task, "visual-review").apply { isDaemon = true } }
     }
+    private val worker by workerHolder
     private var vision: OrtSession? = null
     private var text: OrtSession? = null
     private var tokenizer: ClipTokenizer? = null
     private val cache = mutableMapOf<String, FloatArray>()
+
+    private fun checkInterrupted() {
+        if (Thread.currentThread().isInterrupted) throw InterruptedException()
+    }
 
     private fun open() {
         if (vision != null && text != null && tokenizer != null) return
@@ -175,8 +180,10 @@ internal class VisualReviewer(context: Context) : AutoCloseable {
         OrtSession.SessionOptions().use { opts ->
             opts.setIntraOpNumThreads(min(4, Runtime.getRuntime().availableProcessors()).coerceAtLeast(1))
             vision = env.createSession(model.file("vision_model_quantized.onnx").absolutePath, opts)
+            checkInterrupted()
             text = env.createSession(model.file("text_model_quantized.onnx").absolutePath, opts)
         }
+        checkInterrupted()
         tokenizer = ClipTokenizer(model.file("tokenizer.json").readText())
     }
 
@@ -187,6 +194,7 @@ internal class VisualReviewer(context: Context) : AutoCloseable {
     }
 
     private fun textEmbedding(prompt: String): FloatArray = cache.getOrPut(prompt) {
+        checkInterrupted()
         val ids = requireNotNull(tokenizer).encode(prompt)
         OnnxTensor.createTensor(OrtEnvironment.getEnvironment(), LongBuffer.wrap(ids),
             longArrayOf(1, ids.size.toLong())).use { input ->
@@ -198,6 +206,7 @@ internal class VisualReviewer(context: Context) : AutoCloseable {
     }
 
     private fun imageEmbeddings(frames: List<VisualFrame>): List<FloatArray> = frames.chunked(8).flatMap { batch ->
+        checkInterrupted()
         val stride = 3 * 224 * 224
         val values = FloatArray(batch.size * stride)
         batch.forEachIndexed { i, frame -> frame.pixels.copyInto(values, i * stride) }
@@ -237,7 +246,7 @@ internal class VisualReviewer(context: Context) : AutoCloseable {
         val future = try {
             worker.submit<VisualEvidence> { score(frames, prompt, duration, length) }
         } catch (e: Throwable) {
-            fail(e)
+            disable(e)
             return null
         }
         return try {
@@ -245,18 +254,19 @@ internal class VisualReviewer(context: Context) : AutoCloseable {
             future.get(budget, TimeUnit.MILLISECONDS)
         } catch (e: Throwable) {
             future.cancel(true)
-            fail(e)
+            disable(e)
             null
         }
     }
 
-    private fun fail(e: Throwable) {
+    fun disable(e: Throwable) {
         failed = true
         warning = "Revisión visual desactivada en este render: " +
             (e.cause?.javaClass?.simpleName ?: e.javaClass.simpleName)
     }
 
     override fun close() {
+        if (!workerHolder.isInitialized()) return
         // A native run can ignore interruption. Never close its sessions from another thread.
         runCatching {
             worker.execute {

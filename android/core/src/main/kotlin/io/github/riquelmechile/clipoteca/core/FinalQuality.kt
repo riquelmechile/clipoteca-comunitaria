@@ -70,7 +70,7 @@ object FinalQuality {
             val unreviewed = scenes.filter { it.replaceable }.sumOf { scene ->
                 scene.clips.count { it.visual == null }
             }
-            listOf(QualityGate("Clips relacionados con la escena", badVisual == 0,
+            listOf(QualityGate("Clips relacionados con la escena", evidence.isNotEmpty() && badVisual == 0,
                 "$badVisual no relacionados; ${evidence.size} revisados; $unreviewed sin revisar"))
         } else emptyList()
     }

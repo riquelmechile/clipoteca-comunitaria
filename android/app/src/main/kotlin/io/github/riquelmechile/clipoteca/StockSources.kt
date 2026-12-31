@@ -292,7 +292,11 @@ internal class ClipPool(private val context: Context, settings: EngineSettings,
                 val begin = RenderReuse.archiveStart(duration, remaining)
                 val length = RenderReuse.segmentMs(duration - begin, remaining)
                 MediaQuality.inspect(context, android.net.Uri.fromFile(file), begin, length,
-                    visualFrames = frames, visualLengthMs = duration, visualDeadline = deadline)
+                    visualFrames = frames, visualLengthMs = duration, visualDeadline = deadline,
+                    onVisualFailure = { error ->
+                        visualReviewer?.disable(error)
+                        visualReviewer?.warning?.let { warnings += it }
+                    })
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -323,7 +327,8 @@ internal class ClipPool(private val context: Context, settings: EngineSettings,
             val evidence = try {
                 visualReviewer.evaluate(frames, prompt, minOf(durationMs(clip.file), 120_000) / 1000.0,
                     remaining / 1000.0, deadline)
-            } catch (_: Throwable) {
+            } catch (e: Throwable) {
+                visualReviewer.disable(e)
                 null
             } finally {
                 val elapsed = now() - start
@@ -575,7 +580,11 @@ internal class ClipPool(private val context: Context, settings: EngineSettings,
         if (!replacing && previous != null && previous.relevance?.avoided.orEmpty().isNotEmpty() &&
             RenderReuse.allowed(previous.credit, excluded) && previous.file.isFile &&
             durationMs(previous.file) >= minimum) {
-            return@withContext accepted(previous.copy(inspection = inspect(previous.file, previous.credit)))
+            val frames = framesForReview()
+            val checked = previous.copy(inspection = inspect(previous.file, previous.credit, frames), visual = null)
+            val reviewed = if (checked.inspection.bad) checked else review(checked, frames)
+            if (!rejectVisual(reviewed)) return@withContext accepted(reviewed)
+            return@withContext requireNotNull(visualAlternative())
         }
         visualAlternative()?.let { return@withContext it }
         fallback?.let { return@withContext accepted(it) }

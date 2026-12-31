@@ -24,7 +24,8 @@ class VisualScoreTest {
         val wins = VisualScore.windows(frames, 8.0, 3.5)
         val (best, reason) = VisualScore.chooseWindow(wins)
         assertEquals("ok", reason)
-        assertEquals(4.0, best?.start)
+        // The lowest quarter is removed; the tied earliest eligible window starts at 3 s.
+        assertEquals(3.0, best?.start)
         assertEquals("low_sim", VisualScore.chooseWindow(wins.map { it.copy(sim = .1) }).second)
         assertEquals("low_prob", VisualScore.chooseWindow(wins.map { it.copy(prob = .1) }).second)
         assertEquals("no_window", VisualScore.chooseWindow(emptyList()).second)

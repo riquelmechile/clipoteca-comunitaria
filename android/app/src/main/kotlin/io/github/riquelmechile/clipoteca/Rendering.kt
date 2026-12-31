@@ -768,7 +768,7 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
                     if (credit != null) sceneClips += SceneClip(credit,
                         (cut.start * 1000).roundToLong() + offsetMs, ms,
                         previous?.relevance?.score, previous?.relevance?.matched.orEmpty(),
-                        previous?.relevance?.avoided.orEmpty(), previous?.visual)
+                        previous?.relevance?.avoided.orEmpty(), previous?.visual?.copy(startMs = begin))
                     prepared += CachedPart(input.scene.id, intermediate.name, offsetMs, ms, begin,
                         credit?.key ?: input.uri.toString(), format.aspect)
                     offsetMs += ms

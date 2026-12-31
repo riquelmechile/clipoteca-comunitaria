@@ -14,6 +14,7 @@ import kotlinx.coroutines.withContext
 import java.util.concurrent.SynchronousQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 
@@ -44,13 +45,15 @@ internal object MediaQuality {
     suspend fun inspect(
         context: Context, uri: Uri, beginMs: Long, lengthMs: Long, photo: Boolean = false,
         visualFrames: MutableList<VisualFrame>? = null, visualLengthMs: Long = 0,
-        visualDeadline: Long = Long.MAX_VALUE,
+        visualDeadline: Long = Long.MAX_VALUE, onVisualFailure: ((Throwable) -> Unit)? = null,
     ): ClipInspection = withContext(Dispatchers.IO) {
         val started = SystemClock.elapsedRealtime()
         // No new frame is requested after the budget; the caller waits a little longer for the one in flight.
         val budget = started + 1500
         val deadline = if (visualFrames == null) started + 2500 else minOf(started + 3000, visualDeadline)
         val captured = mutableListOf<VisualFrame>()
+        val ordinary = AtomicReference<ClipInspection?>(null)
+        val visualFailure = AtomicReference<Throwable?>(null)
         fun expired() = Thread.currentThread().isInterrupted || SystemClock.elapsedRealtime() >= budget
         val future = try {
             worker.submit<ClipInspection> {
@@ -85,9 +88,11 @@ internal object MediaQuality {
                             if (visualFrames == null || captured.size >= 12) return
                             try {
                                 val frame = VisualFrame.from(bitmap, time / 1000.0)
-                                if (exact || captured.none { it.gray.contentEquals(frame.gray) }) captured += frame
-                            } catch (_: Throwable) {
-                                // Visual preparation is optional; the ordinary inspection still works.
+                                synchronized(captured) {
+                                    if (exact || captured.none { it.gray.contentEquals(frame.gray) }) captured += frame
+                                }
+                            } catch (e: Throwable) {
+                                visualFailure.compareAndSet(null, e)
                             }
                         }
                         fun sample(i: Int): FrameSample {
@@ -111,15 +116,23 @@ internal object MediaQuality {
                         }
                         val quality = ClipQuality.series(samples.sortedBy { it.seconds },
                             center = middle.frame, exact = exact)
-                        // Same retriever, same pass. Keep the ordinary quality sample budget unchanged.
+                        ordinary.set(quality)
+                        // Same retriever, same pass. Retain ordinary quality even if optional frames time out.
                         val middleTime = times.getOrNull(times.size / 2)
                         val orderedTimes = listOfNotNull(middleTime) + times.filter { it != middleTime }
                         for (time in orderedTimes) {
-                            if (SystemClock.elapsedRealtime() >= deadline - 250 || Thread.currentThread().isInterrupted) break
+                            if (SystemClock.elapsedRealtime() >= deadline - 250 ||
+                                Thread.currentThread().isInterrupted || visualFailure.get() != null) break
                             if (captured.any { it.time == time / 1000.0 }) continue
-                            val bitmap = retriever.getFrameAtTime(time * 1000, MediaMetadataRetriever.OPTION_CLOSEST)
-                                ?: continue
-                            try { capture(bitmap, time) } finally { bitmap.recycle() }
+                            try {
+                                val bitmap = retriever.getFrameAtTime(
+                                    time * 1000, MediaMetadataRetriever.OPTION_CLOSEST,
+                                ) ?: continue
+                                try { capture(bitmap, time) } finally { bitmap.recycle() }
+                            } catch (e: Throwable) {
+                                visualFailure.compareAndSet(null, e)
+                                break
+                            }
                         }
                         quality
                     } finally {
@@ -130,15 +143,18 @@ internal object MediaQuality {
         } catch (_: Exception) {
             return@withContext ClipInspection()
         }
-        try {
-            future.get((deadline - SystemClock.elapsedRealtime()).coerceAtLeast(1), TimeUnit.MILLISECONDS).also {
-                visualFrames?.addAll(captured.sortedBy { frame -> frame.time })
-            }
+        val result = try {
+            future.get((deadline - SystemClock.elapsedRealtime()).coerceAtLeast(1), TimeUnit.MILLISECONDS)
         } catch (_: Exception) {
-            ClipInspection()
+            ordinary.get() ?: ClipInspection()
         } finally {
             if (!future.isDone) future.cancel(true)
         }
+        visualFailure.get()?.let { onVisualFailure?.invoke(it) }
+        if (visualFailure.get() == null && result.reviewed) synchronized(captured) {
+            visualFrames?.addAll(captured.sortedBy { frame -> frame.time })
+        }
+        result
     }
 
     fun probe(path: String): VideoProbe {

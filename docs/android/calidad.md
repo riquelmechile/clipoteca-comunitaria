@@ -44,6 +44,7 @@ el inicio cuando cabe el tramo. El corte aproximado usa una diferencia de lumina
 media superior a 35 sobre 255; no se portaron el temblor, dos cuadros por segundo ni
 catalog_min_sim. La inferencia espera hasta 5 s por clip o el plazo restante de la escena;
 un fallo desactiva CLIP durante ese render. El trabajo nativo puede tardar en terminar
-aunque se haya agotado el plazo. Los detalles y el JSON muestran los resultados
+aunque se haya agotado el plazo. Se conserva la inspección de imagen ya disponible
+aunque se agote el plazo de cuadros opcionales. Los detalles y el JSON muestran los resultados
 disponibles; la etapa revision_visual mide la espera de inferencia, no la decodificación.
 La compuerta de relación es informativa y no bloquea.
