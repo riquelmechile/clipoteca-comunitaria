@@ -126,6 +126,13 @@ con el identificador. El identificador de Actions es su SHA-256, no el secreto.
 Consulta la [guía Studio](docs/STUDIO.md), el [workflow](docs/M32_RENDER.md)
 y el [roadmap v3](docs/ROADMAP_V3.md).
 
+## App Android (vista previa)
+
+Clipoteca también existe como app para Android: de una idea a un video, dentro del teléfono.
+
+- **Descargar:** APK firmado en el release [`android`](https://github.com/riquelmechile/clipoteca-comunitaria/releases/tag/android) (Android 8.0 o superior, arm64). Después se actualiza desde la misma app.
+- El código de la app no forma parte de este repositorio.
+
 ## Fuentes: lo medido, no lo prometido
 
 Medición del 22 de noviembre de 2026 desde GitHub Actions sobre `main`, con las pruebas en vivo [45082009984](https://github.com/riquelmechile/clipoteca-comunitaria/actions/runs/45082009984) (búsqueda en cuatro idiomas) y [45082001946](https://github.com/riquelmechile/clipoteca-comunitaria/actions/runs/45082001946) (descarga real de un video por fuente).

@@ -12,7 +12,7 @@
 | Aporte automático M9 | [44863391766](https://github.com/riquelmechile/clipoteca-comunitaria/actions/runs/44863391766) | [Issue #26](https://github.com/riquelmechile/clipoteca-comunitaria/issues/26) procesado y `clip-000008` publicado, sin moderación manual |
 | Smoke M10 | [44858482821](https://github.com/riquelmechile/clipoteca-comunitaria/actions/runs/44858482821) | Consultas y estados observados en runner; no implica resultados positivos de las 15 fuentes |
 
-El Worker público está desplegado en `https://clipoteca-worker.sc-plasticov.workers.dev`: rutas REST `/v1/*` y MCP `/mcp`. El catálogo alcanza **8 clips reales publicados**, incluidos Pexels, PeerTube y el aporte comunitario. El motor soporta términos ES/EN/ZH/RU; los metadatos se registran en ES/EN. La demostración real incluye reproducción de jobs, catálogo y archivos publicados, sin afirmar disponibilidad perpetua de terceros.
+El Worker público está desplegado (hoy en `https://clipoteca-worker.clipoteca.workers.dev`): rutas REST `/v1/*` y MCP `/mcp`. El catálogo alcanza **8 clips reales publicados**, incluidos Pexels, PeerTube y el aporte comunitario. El motor soporta términos ES/EN/ZH/RU; los metadatos se registran en ES/EN. La demostración real incluye reproducción de jobs, catálogo y archivos publicados, sin afirmar disponibilidad perpetua de terceros.
 
 ## Fuentes y limitaciones conocidas
 

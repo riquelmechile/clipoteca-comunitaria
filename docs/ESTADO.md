@@ -89,6 +89,13 @@ Los tiempos por etapa de cada corrida quedan en `timings.json` del artefacto de 
 - Tipografía propia incrustada y franja de título adaptada al sujeto.
 - Hashes de miniaturas/storyboards desde M28 y reserva de ID para storyboards huérfanos tras rollback (ver [M32](M32_PUBLICACION.md)).
 
+## App Android (vista previa)
+
+La app se distribuye como APK firmado en el release
+[`android`](https://github.com/riquelmechile/clipoteca-comunitaria/releases/tag/android), que también trae el aviso
+`latest.json` con el que la app se actualiza sola. No usa el Worker para armar videos: todo corre en el teléfono.
+Su código no forma parte de este repositorio.
+
 ## Verificación de la versión 2.0.6
 
 El motor se ensayó en una rama temporal con permisos de solo lectura,
