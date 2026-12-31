@@ -244,10 +244,23 @@ fachada|facade|立面|фасад
     }
 
     fun valid(term: String, lang: String): Boolean =
-        term.length in 1..40 && term.trim().split(Regex("\\s+")).size in 1..3 &&
+        term.length in 1..40 && term.trim().split(Regex("\\s+")).size in 1..4 &&
             term.matches(Regex("[\\p{L}\\p{M} ]+")) &&
             (lang != "zh" || cjk.containsMatchIn(term)) &&
             (lang != "ru" || cyrillic.containsMatchIn(term))
+
+    /** Prefer filmable terms qualified by the topic, retaining originals as alternatives. */
+    fun anchorTerms(terms: List<String>, anchor: String?, language: String): List<String> {
+        if (anchor.isNullOrBlank()) return terms
+        val originals = terms.filter { valid(it, language) }.distinctBy(::normalize)
+        val key = normalize(anchor)
+        fun contains(term: String): Boolean = if (language == "zh") key in normalize(term)
+            else " $key " in " ${normalize(term)} "
+        val qualified = originals.mapNotNull { term ->
+            if (contains(term)) term else "$term $anchor".takeIf { valid(it, language) }
+        }
+        return (qualified + originals.filterNot(::contains)).distinctBy(::normalize).take(4)
+    }
 
     fun expand(input: Map<String, List<String>>): Map<String, List<String>> {
         val seeds = input.values.flatten().filter { it.isNotBlank() }

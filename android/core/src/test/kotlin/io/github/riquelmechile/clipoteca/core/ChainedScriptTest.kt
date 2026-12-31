@@ -30,10 +30,14 @@ class ChainedScriptTest {
         MotorGuionGenerativo {
         override val capabilities = Capabilities(false, false, false)
         val options = mutableListOf<GenerationOptions>()
+        var anchor = ""
+        val prompts = mutableListOf<String>()
         override suspend fun generate(
             system: String, prompt: String, options: GenerationOptions,
         ): GenerationResponse {
             this.options += options
+            prompts += prompt
+            if ("UNA cosa de una o dos palabras" in prompt) return GenerationResponse(anchor, "STOP")
             val item = responses.removeAt(0)
             if (item is Exception) throw item
             return GenerationResponse(item as String, "STOP")
@@ -55,8 +59,8 @@ class ChainedScriptTest {
         val log = ChainDiagnostic()
         val script = create(motor, diagnostic = log)
         assertEquals(8, script.scenes.size)
-        assertEquals(17, log.calls)
-        assertEquals(listOf(160) + List(8) { listOf(96, 64) }.flatten(), motor.options.map { it.maxOutputTokens })
+        assertEquals(18, log.calls)
+        assertEquals(listOf(160, 48) + List(8) { listOf(96, 64) }.flatten(), motor.options.map { it.maxOutputTokens })
         assertEquals(60000L, motor.options.first().timeoutMs)
         assertTrue(motor.options.drop(1).all { it.timeoutMs == 30000L && it.maxOutputTokens <= 256 })
         assertEquals("STOP", log.entries.first().finishReason)
@@ -71,8 +75,8 @@ class ChainedScriptTest {
             val diagnostic = ChainDiagnostic()
             val motor = Fake(data)
             create(motor, diagnostic = diagnostic)
-            assertEquals(18, diagnostic.calls)
-            assertEquals(48, motor.options[3].maxOutputTokens)
+            assertEquals(19, diagnostic.calls)
+            assertEquals(48, motor.options[4].maxOutputTokens)
             assertEquals(listOf("山", "河流"), diagnostic.searchTerms["ia-1"]?.get("zh"))
             assertEquals(listOf("гора", "река"), diagnostic.searchTerms["ia-1"]?.get("ru"))
         }
@@ -84,7 +88,7 @@ class ChainedScriptTest {
         data.add(1, ideas.drop(2).joinToString("\n"))
         val motor = Fake(data)
         assertEquals(ideas, create(motor).scenes.map { it.title })
-        assertEquals(18, motor.options.size)
+        assertEquals(19, motor.options.size)
     }
 
     @Test fun longNarrationAndBrokenImages() {
@@ -144,6 +148,34 @@ class ChainedScriptTest {
         val diagnostic = ChainDiagnostic()
         create(Fake(long), diagnostic = diagnostic)
         assertTrue(diagnostic.entries.all { it.raw.length <= 160 && '\n' !in it.raw })
+    }
+
+    @Test fun anchorsQualifyTermsAndPreserveOriginals() {
+        val motor = Fake(responses(8)).apply { anchor = "es: montaña\nen: soccer\nzh: 山\nru: гора" }
+        val log = ChainDiagnostic()
+        val script = create(motor, diagnostic = log)
+        assertEquals("soccer", log.anchor["en"])
+        assertEquals(listOf("mountain soccer", "river soccer", "mountain", "river"), script.scenes.first().query?.en)
+        assertEquals(listOf("montaña", "río montaña", "río"), script.scenes.first().query?.es)
+        assertEquals(script.scenes.first().query?.en, log.searchTerms["ia-1"]?.get("en"))
+        assertTrue(motor.prompts.any { "<tema>\nMontañas\n</tema>" in it && "Elige qué se ve" in it })
+        assertEquals(listOf("kids playing soccer", "old stadium soccer", "kids playing", "old stadium"),
+            SearchTerms.anchorTerms(listOf("kids playing", "old stadium"), "soccer", "en"))
+        assertEquals(listOf("soccer stadium", "players soccer", "players"),
+            SearchTerms.anchorTerms(listOf("soccer stadium", "players"), "soccer", "en"))
+        assertEquals(listOf("CAFÉ", "río cafe", "río"),
+            SearchTerms.anchorTerms(listOf("CAFÉ", "río"), "cafe", "es"))
+        assertEquals(listOf("one two three four"),
+            SearchTerms.anchorTerms(listOf("one two three four"), "soccer", "en"))
+    }
+
+    @Test fun invalidOrMissingAnchorLeavesTermsAlone() {
+        for (anchor in listOf("", "en: one two three", "es: café\nen: coffee\nzh: 咖啡\nru: кофе")) {
+            val log = ChainDiagnostic()
+            val script = create(Fake(responses(8)).apply { this.anchor = anchor }, diagnostic = log)
+            assertTrue(log.anchor.isEmpty())
+            assertEquals(listOf("mountain", "river"), script.scenes.first().query?.en)
+        }
     }
 
     @Test fun cloudStillUsesJson() {

@@ -26,6 +26,8 @@ class ChainDiagnostic(private val changed: () -> Unit = {}) {
     var calls = 0
         private set
     val searchTerms = mutableMapOf<String, Map<String, List<String>>>()
+    var anchor: Map<String, String> = emptyMap()
+        internal set
     var achieved = 0
         internal set
     var warning: String? = null
@@ -37,6 +39,7 @@ class ChainDiagnostic(private val changed: () -> Unit = {}) {
     internal fun start() {
         log.clear()
         searchTerms.clear()
+        anchor = emptyMap()
         calls = 0
         achieved = 0
         warning = null
@@ -116,6 +119,22 @@ En el siglo diecisiete los comerciantes venecianos llevaron el café a Europa y 
 {idea}
 </idea>
 """
+    private const val ANCHOR = """
+## Tarea
+Elige una sola cosa concreta que se pueda filmar y muestre el tema.
+## Reglas
+- Cuatro líneas: es:, en:, zh: y ru:; UNA cosa de una o dos palabras por idioma.
+## Ejemplo
+Tema: el café
+es: café
+en: coffee
+zh: 咖啡
+ru: кофе
+## Tema
+<tema>
+{topic}
+</tema>
+"""
     private const val IMAGES = """
 ## Tarea
 Elige qué se ve en pantalla mientras el narrador dice la frase.
@@ -124,13 +143,20 @@ Elige qué se ve en pantalla mientras el narrador dice la frase.
 - Responde con cuatro líneas: es:, en:, zh: y ru:.
 - En cada línea, las mismas 2 cosas concretas que se puedan filmar, de una a tres palabras, separadas por coma.
 - Usa español, inglés, chino simplificado y ruso respectivamente.
+- Cada cosa debe poder verse y tener relación con el tema; si sola no lo muestra, nómbrala junto al tema.
 
 ## Ejemplo
-Frase: El puerto recibe barcos de carga cada mañana.
-es: puerto, barcos
-en: harbor, ships
-zh: 港口, 船
-ru: порт, корабли
+Tema: el café
+Frase: En el siglo diecisiete los comerciantes venecianos llevaron el café a Europa.
+es: sacos de café, barco mercante
+en: coffee sacks, merchant ship
+zh: 咖啡袋, 商船
+ru: мешки кофе, торговое судно
+
+## Tema
+<tema>
+{topic}
+</tema>
 
 ## Frase
 <frase>
@@ -210,7 +236,7 @@ Resume el tema en una frase de hasta 25 palabras. Conserva nombres propios y fec
         diagnostic.start()
         val target = GenerativeScript.count(seconds)
         val groups = (target + 7) / 8
-        val total = groups + 3 * target + if (original.length > 200) 1 else 0
+        val total = groups + 1 + 3 * target + if (original.length > 200) 1 else 0
         var step = 0
         var topic = original
         val ideas = mutableListOf<String>()
@@ -250,7 +276,7 @@ Resume el tema en una frase de hasta 25 palabras. Conserva nombres propios y fec
                     throw e
                 } catch (e: Exception) {
                     record("excepción: " + e.javaClass.simpleName + ": " + e.message.orEmpty())
-                    if (e !is GenerationBusy || busyRetry) throw e
+                    if (label == "ancla" || e !is GenerationBusy || busyRetry) throw e
                     busyRetry = true
                     motor.waitAfterBusy()
                 }
@@ -307,6 +333,28 @@ Resume el tema en una frase de hasta 25 palabras. Conserva nombres propios y fec
             require(ideas.size >= 3) {
                 "Gemini Nano no logró dividir el tema; prueba con un tema más concreto"
             }
+            next("ancla")
+            val languages = listOf("es", "en", "zh", "ru")
+            val coffee = listOf("cafe", "coffee", "咖啡", "кофе").any { it in SearchTerms.normalize(topic) }
+            val anchorExample = listOf("café", "coffee", "咖啡", "кофе")
+            val imageExample = listOf("sacos de café", "barco mercante", "coffee sacks", "merchant ship",
+                "咖啡袋", "商船", "мешки кофе", "торговое судно")
+            diagnostic.anchor = try {
+                call("ancla", 0, 1, fill(ANCHOR, "topic" to topic), 48, 0.2f) { raw ->
+                    val values = languages.mapIndexedNotNull { i, lang ->
+                        val value = terms(raw, lang).singleOrNull()
+                        value?.takeIf { words(it).size <= 2 &&
+                            (coffee || SearchTerms.normalize(it) != SearchTerms.normalize(anchorExample[i])) }
+                            ?.let { lang to it }
+                    }.toMap()
+                    values to if (values.isEmpty()) "rechazada: ancla inválida"
+                    else "aceptada: " + values.entries.joinToString(", ") { "${it.key}: ${it.value}" }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                emptyMap()
+            }
             var previous = ""
             for ((index, idea) in ideas.withIndex()) {
                 currentScene = index + 1
@@ -334,7 +382,9 @@ Resume el tema en una frase de hasta 25 palabras. Conserva nombres propios y fec
                 var ru = emptyList<String>()
                 for (attempt in 1..2) {
                     val complete = call("imágenes", currentScene, attempt,
-                        fill(IMAGES, "say" to spoken), 64, 0.2f) { raw ->
+                        fill(IMAGES, "say" to spoken, "topic" to topic), 64, 0.2f) { raw ->
+                        if (!coffee && languages.flatMap { terms(raw, it) }.map(SearchTerms::normalize) ==
+                            imageExample.map(SearchTerms::normalize)) return@call false to "rechazada: ejemplo repetido"
                         val spanish = terms(raw, "es")
                         val english = terms(raw, "en")
                         if (spanish.isNotEmpty()) es = spanish
@@ -366,6 +416,11 @@ Resume el tema en una frase de hasta 25 palabras. Conserva nombres propios y fec
                     }
                 }
                 val expanded = SearchTerms.expand(mapOf("es" to es, "en" to en, "zh" to zh, "ru" to ru))
+                    .mapValues { (lang, values) -> SearchTerms.anchorTerms(values, diagnostic.anchor[lang], lang) }
+                if (diagnostic.anchor.isNotEmpty()) {
+                    es = expanded["es"].orEmpty().ifEmpty { es }
+                    en = expanded["en"].orEmpty().ifEmpty { en }
+                }
                 val id = "ia-" + (scenes.size + 1)
                 diagnostic.searchTerms[id] = expanded
                 if (en.isEmpty()) en = expanded["en"].orEmpty().ifEmpty { es }
