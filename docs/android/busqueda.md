@@ -4,6 +4,10 @@ Los términos se buscan en español, inglés, chino simplificado y ruso. Para tr
 curado; el motor local puede solicitar una traducción corta adicional. Los términos nuevos de escenas manuales no se
 traducen con IA.
 
+Antes de buscar, los términos de cada escena se reordenan: el que ya encabezó la búsqueda de una escena anterior
+pasa al final (idioma por idioma, sin distinguir plural). Los motores chicos repiten un término genérico en casi
+todas las escenas; así cada escena busca primero algo propio. El orden forma parte de la clave visual de la escena.
+
 Las fuentes activas reciben turnos por rondas, con prioridad por idioma y hasta tres términos por idioma.
 Se comparan metadatos reales, nunca la consulta devuelta por el buscador. Se ordena cada ronda primero por ausencia de
 frases de «Evitar», después por coincidencia suficiente en título u origen y por puntaje descendente (orden estable).

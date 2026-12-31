@@ -49,4 +49,25 @@ class SearchTermsTest {
         assertEquals(listOf("海洋"), fresh["zh"])
         assertEquals(listOf("океан"), fresh["ru"])
     }
+
+    @Test fun scenesDoNotAllLeadWithTheSameTerm() {
+        val spread = SearchTerms.spread(listOf(
+            mapOf("es" to listOf("mapas", "naciones"), "en" to listOf("maps", "nations")),
+            mapOf("es" to listOf("mapas", "petróleo"), "en" to listOf("maps", "oil")),
+            mapOf("es" to listOf("mapas antiguos", "población"), "en" to listOf("old maps", "population")),
+            mapOf("es" to listOf("mapas", "banderas"), "en" to listOf("Map", "flags")),
+            mapOf("es" to listOf("líderes", "mapas"), "en" to listOf("leaders", "maps", "conflict")),
+            mapOf("es" to listOf("mapas"), "en" to listOf("maps")),
+            mapOf("en" to emptyList()),
+        ))
+        assertEquals(listOf("maps", "nations"), spread[0]["en"])
+        assertEquals(listOf("oil", "maps"), spread[1]["en"])
+        assertEquals(listOf("petróleo", "mapas"), spread[1]["es"])
+        assertEquals(listOf("old maps", "population"), spread[2]["en"])
+        assertEquals(listOf("flags", "Map"), spread[3]["en"])
+        assertEquals(listOf("banderas", "mapas"), spread[3]["es"])
+        assertEquals(listOf("leaders", "conflict", "maps"), spread[4]["en"])
+        assertEquals(listOf("maps"), spread[5]["en"])
+        assertEquals(emptyList(), spread[6]["en"])
+    }
 }

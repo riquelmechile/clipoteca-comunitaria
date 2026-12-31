@@ -582,12 +582,13 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
             val sceneResults = mutableListOf<SceneResult>()
             val prepared = mutableListOf<CachedPart>()
             var reusedScenes = 0
+            val spreadTerms = SearchTerms.spread(req.inputs.map(::searchTermsFor))
             for ((i, cut) in cuts.withIndex()) {
                 currentCoroutineContext().ensureActive()
                 if (i > 0) coolBetweenScenes(0.43f + 0.33f * i / cuts.size)
                 val input = req.inputs[i]
                 pool.beginScene(input.scene.id == req.replaceScene)
-                val terms = searchTermsFor(input)
+                val terms = spreadTerms[i]
                 var approximate = false
                 val foundBy = linkedSetOf<String>()
                 val image = input.source == Source.FOTO

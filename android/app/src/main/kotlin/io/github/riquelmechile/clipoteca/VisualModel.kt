@@ -23,6 +23,7 @@ import java.nio.LongBuffer
 import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import kotlin.math.*
 
 internal fun visualRequested(settings: EngineSettings): Boolean =
@@ -157,10 +158,13 @@ internal data class VisualFrame(
 internal class VisualReviewer(context: Context) : AutoCloseable {
     private val model = VisualModel(context)
     val enabled = visualRequested(EngineSettings(context)) && model.ready()
-    private var failed = false
+    @Volatile private var failed = false
     val active get() = enabled && !failed
-    var warning: String? = null
+    @Volatile var warning: String? = null
         private set
+    @Volatile private var warmed = false
+    private var warming = false
+    private var timeouts = 0
     private val workerHolder = lazy {
         Executors.newSingleThreadExecutor { task -> Thread(task, "visual-review").apply { isDaemon = true } }
     }
@@ -219,10 +223,30 @@ internal class VisualReviewer(context: Context) : AutoCloseable {
         }
     }
 
+    /** Starts loading both models and the fixed prompts while the first clip is still being inspected. */
+    fun warm() {
+        if (!active || warming) return
+        warming = true
+        try {
+            worker.execute {
+                try {
+                    open()
+                    VisualScore.negatives.forEach(::textEmbedding)
+                    warmed = true
+                } catch (e: Throwable) {
+                    disable(e)
+                }
+            }
+        } catch (e: Throwable) {
+            disable(e)
+        }
+    }
+
     private fun score(frames: List<VisualFrame>, prompt: String, duration: Double, length: Double): VisualEvidence {
         open()
         val positive = textEmbedding(prompt)
         val negatives = VisualScore.negatives.map(::textEmbedding)
+        warmed = true
         val ordered = frames.sortedBy { it.time }
         val vectors = imageEmbeddings(ordered)
         fun dot(a: FloatArray, b: FloatArray): Double = a.indices.sumOf { a[it].toDouble() * b[it] }
@@ -250,8 +274,15 @@ internal class VisualReviewer(context: Context) : AutoCloseable {
             return null
         }
         return try {
-            val budget = min(5_000L, deadline - SystemClock.elapsedRealtime()).coerceAtLeast(1)
-            future.get(budget, TimeUnit.MILLISECONDS)
+            // Until the models are loaded the wait includes reading 150 MB from storage.
+            val limit = if (warmed) 5_000L else 30_000L
+            val budget = min(limit, deadline - SystemClock.elapsedRealtime()).coerceAtLeast(1)
+            future.get(budget, TimeUnit.MILLISECONDS).also { timeouts = 0 }
+        } catch (e: TimeoutException) {
+            future.cancel(true)
+            // One slow clip is skipped; only repeated timeouts turn the review off for this render.
+            if (++timeouts >= 3) disable(e)
+            null
         } catch (e: Throwable) {
             future.cancel(true)
             disable(e)

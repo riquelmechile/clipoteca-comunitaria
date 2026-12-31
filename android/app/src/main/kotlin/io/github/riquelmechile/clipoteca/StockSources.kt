@@ -316,9 +316,13 @@ internal class ClipPool(private val context: Context, settings: EngineSettings,
             return true
         }
 
-        fun framesForReview(): MutableList<VisualFrame>? =
-            if (visualReviewer?.active == true && prompt != null && rejectedVisual < 4 && now() < deadline)
-                mutableListOf() else null
+        fun framesForReview(): MutableList<VisualFrame>? {
+            visualReviewer?.warning?.let { if (it !in warnings) warnings += it }
+            return if (visualReviewer?.active == true && prompt != null && rejectedVisual < 4 && now() < deadline) {
+                visualReviewer.warm()
+                mutableListOf()
+            } else null
+        }
 
         fun review(clip: ResolvedClip, frames: List<VisualFrame>?): ResolvedClip {
             if (frames.isNullOrEmpty() || visualReviewer?.active != true || prompt == null ||
@@ -377,8 +381,8 @@ internal class ClipPool(private val context: Context, settings: EngineSettings,
                 if (!reject(selected.inspection)) {
                     val checked = review(selected, frames)
                     if (!rejectVisual(checked)) return accepted(checked)
-                    if (rejectedVisual >= 4) return visualAlternative()
-                    continue
+                    // The verdict is about the whole clip: the shorter cut of the same file cannot change it.
+                    return if (rejectedVisual >= 4) visualAlternative() else null
                 }
                 if (fallback == null) fallback = selected else local.delete()
                 if (imageRejects >= 6) return visualAlternative() ?: accepted(requireNotNull(fallback))

@@ -54,14 +54,17 @@ internal fun visualAudioKey(req: Request, context: Context): String {
     )
 }
 
-internal fun visualKeys(req: Request, visualEnabled: Boolean = false): Map<String, String> =
-    req.inputs.associate { input ->
+internal fun visualKeys(req: Request, visualEnabled: Boolean = false): Map<String, String> {
+    // The search order of a scene depends on the scenes before it, so it is part of the key.
+    val spread = SearchTerms.spread(req.inputs.map(::searchTermsFor))
+    return req.inputs.withIndex().associate { (i, input) ->
         input.scene.id to RenderReuse.fingerprint(
             input.copy(excluded = emptySet()).toString(), input.excluded.sorted().toString(), req.settings.aspect,
-            req.settings.titleStyle, input.scene.sub, "composition-v1",
+            req.settings.titleStyle, input.scene.sub, "composition-v1", spread[i].toString(),
             *(if (visualEnabled) arrayOf("visual-clip-v1") else emptyArray()),
         )
     }
+}
 
 internal data class LastRender(
     val dir: File,

@@ -29,6 +29,12 @@ El muestreo puede omitir defectos breves entre cuadros.
 
 ## Revisión visual opcional
 
+Los dos modelos se cargan en segundo plano mientras se inspecciona el primer clip, y esa carga no cuenta contra el
+tope de 5 s por clip. Un clip que demora más se deja sin revisar; solo tres demoras seguidas apagan la revisión en
+ese render, con aviso. Un clip rechazado por imagen no se vuelve a bajar ni a juzgar con el tramo más corto.
+Comprobado fuera del teléfono con el modelo real: entradas `input_ids` y `pixel_values`, salidas de 512, y el
+tokenizador de Kotlin da los mismos identificadores que la librería de referencia en 19 textos.
+
 En Motores → Clips se puede descargar CLIP ViT-B/32 (156 MB; requiere 400 MB libres).
 Está apagado por defecto; no descarga nada por sí solo. Respeta el ajuste solo con Wi-Fi.
 CLIP y ONNX Runtime se ejecutan en CPU local, sin enviar cuadros ni texto a un servidor.

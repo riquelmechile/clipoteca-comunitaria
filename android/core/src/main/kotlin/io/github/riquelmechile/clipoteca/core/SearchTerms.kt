@@ -283,6 +283,25 @@ fachada|facade|立面|фасад
         }
     }
 
+    private fun leadKey(term: String): String = normalize(term).removeSuffix("s")
+
+    /**
+     * Small on-device models repeat one generic term across scenes. A term that already led an earlier
+     * scene moves behind the fresh ones, language by language, so each scene searches something of its own.
+     */
+    fun spread(scenes: List<Map<String, List<String>>>): List<Map<String, List<String>>> {
+        val led = mutableMapOf<String, MutableSet<String>>()
+        return scenes.map { terms ->
+            terms.mapValues { (language, list) ->
+                val seen = led.getOrPut(language) { mutableSetOf() }
+                val (fresh, used) = list.partition { leadKey(it) !in seen }
+                val ordered = if (fresh.isEmpty()) list else fresh + used
+                ordered.firstOrNull()?.let { seen.add(leadKey(it)) }
+                ordered
+            }
+        }
+    }
+
     data class Step(val source: String, val language: String, val term: String)
 
     fun plan(sources: List<String>, terms: Map<String, List<String>>): List<Step> {
