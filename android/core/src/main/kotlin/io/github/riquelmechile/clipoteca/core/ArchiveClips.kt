@@ -9,6 +9,7 @@ object ArchiveClips {
     fun JsonElement?.arr(): List<JsonElement> = (this as? JsonArray).orEmpty()
     fun JsonObject.s(key: String): String = (get(key) as? JsonPrimitive)?.contentOrNull.orEmpty()
     private fun JsonObject.n(key: String): Long = s(key).toLongOrNull() ?: 0
+    private const val COMMONS_HEAVY_BYTES = 32L * 1024 * 1024
     private fun JsonObject.d(key: String): Double = s(key).toDoubleOrNull()
         ?.takeIf { it.isFinite() && it > 0 } ?: 0.0
     fun encode(value: String): String = URLEncoder.encode(value, "UTF-8").replace("+", "%20")
@@ -48,14 +49,26 @@ object ArchiveClips {
     fun commons(root: JsonElement): List<StockClip> = root.obj()["query"].obj()["pages"].obj().values.mapNotNull {
         val page = it.obj()
         if (page.n("ns") != 6L) return@mapNotNull null
-        val info = page["imageinfo"].arr().firstOrNull().obj()
+        val info = (page["videoinfo"] ?: page["imageinfo"]).arr().firstOrNull().obj()
         if (info.s("mime") !in setOf("video/mp4", "video/webm", "video/x-m4v")) return@mapNotNull null
-        val media = file(info.s("url"), info.n("width").toInt(), info.n("height").toInt(), info.n("size"))
-            ?: return@mapNotNull null
+        val width = info.n("width").toInt()
+        val height = info.n("height").toInt()
+        val original = file(info.s("url"), width, height, info.n("size"))
+        // A 4K or very heavy original is rarely worth its download: Commons also serves VP9 transcodes.
+        val heavy = original == null || original.bytes > COMMONS_HEAVY_BYTES || minOf(width, height) > 1080
+        val seconds = info.d("duration").takeIf { it.isFinite() && it > 0 } ?: 0.0
+        val lighter = if (!heavy) emptyList() else info["derivatives"].arr().mapNotNull { item ->
+            val row = item.obj()
+            val rate = row.n("bandwidth")
+            if (!row.s("transcodekey").endsWith("p.vp9.webm") || rate <= 0) null
+            else file(row.s("src"), row.n("width").toInt(), row.n("height").toInt(), (rate * seconds / 8).toLong())
+        }
+        val media = listOfNotNull(original) + lighter
+        if (media.isEmpty()) return@mapNotNull null
         val meta = info["extmetadata"].obj()
         clip(
             "Wikimedia Commons", page.s("pageid").ifBlank { page.s("title") }, page.s("fullurl"),
-            listOf(media), author = meta["Artist"].obj().s("value").replace(Regex("<[^>]*>"), ""),
+            media, author = meta["Artist"].obj().s("value").replace(Regex("<[^>]*>"), ""),
             license = meta["LicenseShortName"].obj().s("value"),
             text = clipText(page["title"], meta["ImageDescription"], meta["Categories"]),
             title = clipText(page["title"]), originText = clipText(meta["Categories"]),

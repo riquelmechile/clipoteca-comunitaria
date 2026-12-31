@@ -234,7 +234,7 @@ internal class ClipPool(private val context: Context, settings: EngineSettings,
         fun now() = android.os.SystemClock.elapsedRealtime()
         data class Option(
             val credit: ClipCredit, val foundBy: String, val seconds: Double,
-            val relevance: TextRelevance.Evidence, val bank: String? = null,
+            val relevance: TextRelevance.Evidence, val bank: String? = null, val related: Boolean = false,
             val load: suspend (Long) -> File?,
         )
         val primary = terms.values.flatten()
@@ -245,14 +245,16 @@ internal class ClipPool(private val context: Context, settings: EngineSettings,
             TextRelevance.order.compare(left.relevance, right.relevance)
         }
 
-        fun evidence(title: String, origin: String, text: String, description: String, related: String?) =
-            TextRelevance.evaluate(
-                if (related == null) primary else primary + related, avoid, title, origin, text,
+        fun evidence(title: String, origin: String, text: String, description: String, related: String?):
+            TextRelevance.Evidence {
+            val head = TextRelevance.head(title, origin, text)
+            val result = TextRelevance.evaluate(
+                if (related == null) primary else primary + related, avoid, head, origin, text,
                 listOfNotNull(related), description,
-            ).let { result ->
-                if (related == null) result else result.copy(sufficient =
-                    TextRelevance.relatedMatch(listOf(related), title, origin, description) != null)
-            }
+            )
+            return if (related == null) result else result.copy(sufficient =
+                TextRelevance.relatedMatch(listOf(related), head, origin, description) != null)
+        }
         val attempted = mutableSetOf<Pair<String, Long>>()
 
         var fallback: ResolvedClip? = null
@@ -323,7 +325,7 @@ internal class ClipPool(private val context: Context, settings: EngineSettings,
             if (!RenderReuse.allowed(option.credit, excluded)) return null
             val match = option.relevance.sufficient
             if (!match) rejectedByText++
-            if (!match && option.foundBy.endsWith(" · término relacionado")) return null
+            if (!match && option.related) return null
             if (option.credit.key in used && replacing) return null
             if (option.relevance.avoided.isNotEmpty()) {
                 avoidedKeys.add(option.credit.key)
@@ -406,7 +408,8 @@ internal class ClipPool(private val context: Context, settings: EngineSettings,
                         val options = library.search(step.term).sortedByDescending { it.pixels }
                             .filter { it.id !in excluded }.map { clip ->
                             Option(clip.credit, foundBy, clip.duration,
-                                evidence(clip.title, clip.originText, clip.text, clip.description, relatedTerm)) { size ->
+                                evidence(clip.title, clip.originText, clip.text, clip.description, relatedTerm),
+                                related = related) { size ->
                                 var local: File? = null
                                 try {
                                     val cached = library.download(clip, size)
@@ -441,8 +444,9 @@ internal class ClipPool(private val context: Context, settings: EngineSettings,
                             val options = candidates.map { candidate ->
                                 Option(candidate.credit, detail, candidate.seconds,
                                     evidence(candidate.title, candidate.originText,
-                                        candidate.text + " " + candidate.credit.author, candidate.description, relatedTerm),
-                                    bank.name) { size ->
+                                        candidate.text + " " + candidate.credit.author, candidate.description,
+                                        relatedTerm),
+                                    bank.name, related) { size ->
                                     loadBank(bank, candidate, direction, size)
                                 }
                             }

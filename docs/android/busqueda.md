@@ -12,6 +12,12 @@ contención para chino. Cada palabra distinta de cuatro letras o más aporta 0,5
 Cada frase de «Evitar» resta seis puntos. Los clips con esas frases se reservan para el final y generan un aviso
 si se usan. Los clips aproximados quedan como reserva cuando no hay coincidencia suficiente.
 
+Las fuentes que no publican título ni origen (solo etiquetas) se juzgan por el texto que sí entregan.
+
+En Wikimedia Commons, cuando el original pasa de 1080 en su lado corto o pesa más de 32 MiB, se ofrecen también
+sus versiones reducidas VP9 (`videoinfo` con `derivatives`) y se elige la de 1080p: un original 4K de 199 MB
+baja a unos 13 MB. El peso de cada versión se estima con su tasa de bits y la duración.
+
 «Evitar» admite frases separadas por comas, se guarda con el guion y forma parte de la clave visual por escena.
 Al cambiar un clip no se admiten clips ya presentes ni descartados. Se conservan los plazos y límites de descarga.
 

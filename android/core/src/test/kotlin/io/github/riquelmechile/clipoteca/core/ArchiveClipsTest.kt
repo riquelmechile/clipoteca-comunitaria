@@ -15,6 +15,28 @@ class ArchiveClipsTest {
         assertEquals("A", commons.credit.author)
         assertEquals("CC BY", commons.credit.license)
         assertNotNull(StockClips.choose(commons.files, "portrait"))
+        assertEquals(1, commons.files.size)
+        val heavy = ArchiveClips.commons(json("""
+            {"query":{"pages":{"2":{"ns":6,"pageid":2,"videoinfo":[{"mime":"video/webm","width":3840,
+            "height":2160,"size":199172017,"duration":30,"url":"https://example.org/a.webm","derivatives":[
+            {"src":"https://example.org/t/a.webm.mpd","transcodekey":"3x1080p.vp9.mpd","width":1920,
+            "height":1080,"bandwidth":-1},
+            {"src":"https://example.org/t/a.webm.480p.vp9.webm","transcodekey":"480p.vp9.webm","width":854,
+            "height":480,"bandwidth":914840},
+            {"src":"https://example.org/t/a.webm.360p.mpeg4.mov","transcodekey":"360p.mpeg4.mov","width":640,
+            "height":360,"bandwidth":1004384},
+            {"src":"https://example.org/t/a.webm.1080p.vp9.webm","transcodekey":"1080p.vp9.webm","width":1920,
+            "height":1080,"bandwidth":3520736}]}]},
+            "3":{"ns":6,"pageid":3,"videoinfo":[{"mime":"video/webm","width":1280,"height":720,"size":5000000,
+            "duration":12,"url":"https://example.org/b.webm","derivatives":[
+            {"src":"https://example.org/t/b.webm.480p.vp9.webm","transcodekey":"480p.vp9.webm","width":854,
+            "height":480,"bandwidth":914840}]}]}}}}
+        """))
+        val chosen = StockClips.choose(heavy.single { it.credit.id == "2" }.files, "landscape")!!
+        assertTrue(chosen.url.endsWith(".1080p.vp9.webm"))
+        assertEquals(13_202_760L, chosen.bytes)
+        assertEquals(3, heavy.single { it.credit.id == "2" }.files.size)
+        assertEquals(1, heavy.single { it.credit.id == "3" }.files.size)
         assertEquals(1, ArchiveClips.coverr(json("""
             {"hits":[{"id":"1","urls":{"mp4_download":"https://example.org/a.mp4"}},
             {"id":"2","urls":{"mp4_download":"https://example.org/a.mov"}},{}]}

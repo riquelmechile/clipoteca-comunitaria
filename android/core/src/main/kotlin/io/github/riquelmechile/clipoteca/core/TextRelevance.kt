@@ -28,6 +28,10 @@ object TextRelevance {
         if (word.length > 4 && word.endsWith("es")) add(word.dropLast(2))
     }
 
+    /** Sources that publish neither a title nor an origin are judged by the text they do provide. */
+    fun head(title: String, origin: String, text: String): String =
+        if (title.isBlank() && origin.isBlank()) text else title
+
     fun relatedMatch(related: List<String>, vararg fragments: String): String? =
         related.firstOrNull { term -> fragments.any { phrase(term, it) } }
 

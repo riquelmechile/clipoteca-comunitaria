@@ -40,6 +40,16 @@ class TextRelevanceTest {
         assertEquals(titles, ranked(listOf("borders")))
     }
 
+    @Test fun tagOnlySourcesAreJudgedByTheirText() {
+        val tags = "sea, ocean, waves"
+        assertEquals(tags, TextRelevance.head("", " ", tags))
+        assertEquals("Harbour", TextRelevance.head("Harbour", "", tags))
+        assertEquals("", TextRelevance.head("", "Category:Coast", tags))
+        assertTrue(TextRelevance.evaluate(listOf("ocean"), emptyList(),
+            TextRelevance.head("", "", tags), "", tags).sufficient)
+        assertFalse(TextRelevance.evaluate(listOf("ocean"), emptyList(), "", "", tags).sufficient)
+    }
+
     @Test fun relatedFiltersDatesDuplicatesAndShortTerms() {
         assertEquals(listOf("World atlas", "borders", "geography"), TextRelevance.filterRelated(
             listOf("maps", "2024 map", "sun", "World atlas", "world atlas", "borders",

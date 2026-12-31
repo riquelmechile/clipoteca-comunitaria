@@ -80,7 +80,7 @@ private class ArchiveSource(context: Context, key: String, private val spec: Sou
         SourceSpec.COMMONS -> ArchiveClips.commons(json("https://commons.wikimedia.org/w/api.php", listOf(
             "action" to "query", "format" to "json", "maxlag" to "5", "generator" to "search",
             "gsrsearch" to "filetype:video $query", "gsrnamespace" to "6", "gsrlimit" to "50",
-            "prop" to "imageinfo|info", "inprop" to "url", "iiprop" to "url|size|mime|extmetadata"
+            "prop" to "videoinfo|info", "inprop" to "url", "viprop" to "url|size|mime|extmetadata|derivatives"
         )))
         SourceSpec.NASA -> ArchiveClips.nasa(json("https://images-api.nasa.gov/search",
             listOf("q" to query, "media_type" to "video", "page_size" to "40")))
