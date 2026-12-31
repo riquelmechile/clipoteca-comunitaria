@@ -56,6 +56,8 @@ internal object MediaQuality {
         val waitUntil = AtomicLong(deadline)
         val passOutcome = AtomicReference<String?>(null)
         val passUsed = java.util.concurrent.atomic.AtomicBoolean(false)
+        val passDelivered = java.util.concurrent.atomic.AtomicInteger(0)
+        val passFinished = java.util.concurrent.atomic.AtomicBoolean(false)
         val captured = mutableListOf<VisualFrame>()
         val ordinary = AtomicReference<ClipInspection?>(null)
         val visualFailure = AtomicReference<Throwable?>(null)
@@ -95,12 +97,17 @@ internal object MediaQuality {
                             return ClipQuality.series(list, center = center, exact = true)
                         }
                         passUsed.set(true)
+                        var lastQualityBitmap: Bitmap? = null
+                        var lastVisualBitmap: Bitmap? = null
                         val pass = FramePass.read(context, uri, requested, minOf(started + 2500, deadline)) { time, bitmap ->
-                            if (time in qualityTimes) {
+                            passDelivered.incrementAndGet()
+                            if (time in qualityTimes && lastQualityBitmap !== bitmap) {
+                                lastQualityBitmap = bitmap
                                 samples[time] = FrameSample((time - beginMs) / 1000.0, gray(bitmap))
                                 ordinary.set(quality())
                             }
-                            if (time in times && captured.size < 12) {
+                            if (time in times && captured.size < 12 && lastVisualBitmap !== bitmap) {
+                                lastVisualBitmap = bitmap
                                 try {
                                     val frame = VisualFrame.from(bitmap, time / 1000.0)
                                     synchronized(captured) { captured += frame }
@@ -109,8 +116,12 @@ internal object MediaQuality {
                                 }
                             }
                         }
-                        if (pass.failure == null && pass.delivered > 0) return@submit quality()
+                        if (pass.failure == null && pass.delivered > 0) {
+                            passFinished.set(true)
+                            return@submit quality()
+                        }
                         passOutcome.set(pass.failure ?: "No se obtuvieron cuadros")
+                        passFinished.set(true)
                         if (Thread.currentThread().isInterrupted) return@submit quality()
                         // Keep partial quality as backup, but do not mix two sampling methods.
                         synchronized(captured) { captured.clear() }
@@ -189,17 +200,35 @@ internal object MediaQuality {
             try {
                 future.get((deadline - SystemClock.elapsedRealtime()).coerceAtLeast(1), TimeUnit.MILLISECONDS)
             } catch (e: java.util.concurrent.TimeoutException) {
-                if (waitUntil.get() <= deadline) throw e
-                future.get((waitUntil.get() - SystemClock.elapsedRealtime()).coerceAtLeast(1), TimeUnit.MILLISECONDS)
+                // A pass reaching its deadline needs a little room to release the codec and
+                // start the fallback on this same worker. Never queue another native decoder.
+                if (passUsed.get() && !passFinished.get() && passDelivered.get() == 0) {
+                    try {
+                        future.get(250, TimeUnit.MILLISECONDS)
+                    } catch (again: java.util.concurrent.TimeoutException) {
+                        if (waitUntil.get() <= deadline) throw again
+                        future.get((waitUntil.get() - SystemClock.elapsedRealtime()).coerceAtLeast(1),
+                            TimeUnit.MILLISECONDS)
+                    }
+                } else {
+                    if (waitUntil.get() <= deadline) throw e
+                    future.get((waitUntil.get() - SystemClock.elapsedRealtime()).coerceAtLeast(1),
+                        TimeUnit.MILLISECONDS)
+                }
             }
         } catch (_: Exception) {
             ordinary.get() ?: ClipInspection()
         } finally {
             if (!future.isDone) future.cancel(true)
         }
-        if (passUsed.get()) onPass?.invoke(passOutcome.get())
+        if (passUsed.get()) {
+            val reason = passOutcome.get() ?: if (passDelivered.get() == 0)
+                "El decodificador agotó el plazo sin entregar cuadros" else null
+            onPass?.invoke(reason)
+        }
         visualFailure.get()?.let { onVisualFailure?.invoke(it) }
-        if (visualFailure.get() == null && result.reviewed) synchronized(captured) {
+        if (visualFailure.get() == null && (result.reviewed ||
+                (passUsed.get() && passOutcome.get() == null && passDelivered.get() > 0))) synchronized(captured) {
             visualFrames?.addAll(captured.sortedBy { frame -> frame.time })
         }
         result

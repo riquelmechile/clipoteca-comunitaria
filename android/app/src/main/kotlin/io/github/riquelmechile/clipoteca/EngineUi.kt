@@ -515,6 +515,7 @@ internal fun GenerateDialog(
                         appendLine("Escenas pedidas: " + GenerativeScript.count(seconds))
                         appendLine("Escenas logradas: " + diagnostic.achieved)
                         appendLine("Llamadas: " + diagnostic.calls + " | Tiempo: " + diagnostic.elapsedMs + " ms")
+                        appendLine("Ancla del tema: " + diagnostic.anchor.entries.joinToString(" · ") { "${it.key}: ${it.value}" }.ifBlank { "sin ancla" })
                         diagnostic.warning?.let { appendLine(it) }
                         diagnostic.entries.forEach { appendLine(it.toString()) }
                     }

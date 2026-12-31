@@ -8,7 +8,7 @@ Antes de buscar, los términos de cada escena se reordenan: el que ya encabezó 
 pasa al final (idioma por idioma, sin distinguir plural). Los motores chicos repiten un término genérico en casi
 todas las escenas; así cada escena busca primero algo propio. El orden forma parte de la clave visual de la escena.
 
-Las fuentes activas reciben turnos por rondas, con prioridad por idioma y hasta tres términos por idioma.
+Las fuentes activas reciben turnos por rondas, con prioridad por idioma y hasta cuatro términos por idioma.
 Se comparan metadatos reales, nunca la consulta devuelta por el buscador. Se ordena cada ronda primero por ausencia de
 frases de «Evitar», después por coincidencia suficiente en título u origen y por puntaje descendente (orden estable).
 Una consulta de una o dos palabras requiere una coincidencia; de tres o más, dos. Se admiten plurales simples y
@@ -33,6 +33,18 @@ Los detalles técnicos y el JSON incluyen puntajes y palabras por clip, descarte
 
 No se portaron los nombres propios/alias geográficos de place_names, las categorías de Commons, lugares y jerarquías,
 verificación cruzada, clases de Wikidata ni concurrencia por host de related.py. Tampoco la compuerta visual CLIP.
+
+## Ancla del tema en el guion local
+
+Después del temario, el guion por tareas cortas pide una sola vez un ancla filmable por idioma
+(español, inglés, chino simplificado y ruso), de una o dos palabras. La tarea de imágenes
+también recibe el tema completo. Si hay un ancla válida, cada término que no la incluya
+genera primero una variante calificada: por ejemplo, `kids playing soccer` antes de
+`kids playing`. Se conservan los términos originales como alternativas, sin duplicados,
+hasta cuatro términos por idioma, de hasta cuatro palabras y 40 caracteres. Si la respuesta
+no es válida, el idioma queda sin ancla. El diagnóstico copiable incluye el paso y las anclas.
+La búsqueda por rondas y la dispersión entre escenas siguen funcionando. Los motores de nube
+y guiones manuales no solicitan anclas.
 
 ## Plazo de las descargas
 

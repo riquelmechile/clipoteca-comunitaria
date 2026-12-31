@@ -563,7 +563,7 @@ internal class ClipPool(private val context: Context, settings: EngineSettings,
             }
             return null
         }
-        search(plan(terms.mapValues { it.value.take(3) }), false)?.let { return@withContext it }
+        search(plan(terms.mapValues { it.value.take(4) }), false)?.let { return@withContext it }
         if (now() < searchDeadline && sources.isNotEmpty()) {
             val related = relatedPlan ?: run {
                 val values = if (suppliedRelated != null) {

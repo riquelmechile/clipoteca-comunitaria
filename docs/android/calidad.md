@@ -6,10 +6,11 @@ Congelado: diferencia media inferior a 0,003 durante al menos 1,5 s.
 La huella perceptual de 64 bits usa promedio de áreas a 32 × 32 y DCT de baja frecuencia;
 una distancia de Hamming de hasta 6 indica repetición. Las fotos no se revisan por congelado.
 
-En WebM y Matroska el sistema solo entrega cuadros clave, pida el instante que se pida: cuadros
+En el camino anterior con `MediaMetadataRetriever`, WebM y Matroska solo entregan cuadros clave: cuadros
 iguales no prueban nada, así que ahí no se marca congelado y negro exige que todas las muestras lo sean.
+La lectura en una pasada sí permite evaluar cuadros decodificados distintos en esos formatos.
 
-Cada inspección toma primero el cuadro central (de ahí sale la huella) y pide cuadros durante 1,5 s;
+En el camino anterior, cada inspección toma primero el cuadro central (de ahí sale la huella) y pide cuadros durante 1,5 s;
 con los que alcance decide. Si ni el primero llega en 2,5 s, o la lectura falla, el medio queda sin revisar.
 El decodificador nativo puede tardar en liberar recursos; no se acumulan trabajos pendientes.
 Se descartan candidatos automáticos marcados hasta seis veces por escena. Si no hay otro,
@@ -26,6 +27,20 @@ muestras, descartes, avisos, compuertas y el tiempo de revisión.
 
 No se portaron OCR, transcripción ni detección cuadro a cuadro del MP4.
 El muestreo puede omitir defectos breves entre cuadros.
+
+## Lectura en una pasada
+
+Cuando las muestras de imagen y revisión visual abarcan hasta 30 s entre la primera y la última,
+se intenta un solo recorrido con MediaExtractor y MediaCodec, sin superficie. Se convierte a un
+bitmap pequeño solo el cuadro que cubre un instante solicitado; se reutiliza entre ambas revisiones.
+El plazo es de hasta 2,5 s, limitado por el plazo restante de revisión. Se conservan las muestras
+que lleguen a tiempo, sin exigir las doce. Si hay un fallo o no llega ningún cuadro, se intenta
+el camino anterior con MediaMetadataRetriever, con al menos un segundo de presupuesto cuando el
+trabajador nativo lo permite. Una llamada nativa bloqueada puede impedir ese reintento; no se
+crean más trabajadores ni se acumula cola. Las fotos y las ventanas de más de 30 s conservan el
+camino anterior. En WebM/Matroska la pasada permite evaluar negro y congelado con cuadros
+decodificados, no solo con cuadros clave. Los detalles técnicos y el JSON cuentan las pasadas
+y las alternativas (`single_pass_clips`, `single_pass_fallbacks`); el primer fallo deja un aviso.
 
 ## Revisión visual opcional
 
@@ -49,7 +64,7 @@ puede arrancar, el aviso ahora incluye el motivo que entrega el sistema.
 Se usan hasta 12 cuadros en los primeros 120 s, con un tope de espera de 3 s para la
 decodificación compartida con la inspección de imagen. En WebM/Matroska se descartan
 cuadros clave iguales. La reducción de tamaño usa el filtro de Android (no bicúbico).
-El modelo compara el texto en inglés (hasta tres términos) con diez distractores,
+El modelo compara el texto en inglés (hasta dos términos) con diez distractores,
 con softmax de similitudes multiplicadas por 100 y media sin el cuartil inferior.
 Si la similitud es menor que 0,22 o la probabilidad menor que 0,5, se prueba otro clip;
 tras cuatro descartes se conserva el mejor por similitud, con aviso. Los medios propios
@@ -67,11 +82,12 @@ La compuerta de relación es informativa y no bloquea.
 
 Algunos archivos no traen índice para saltar a un punto: MP4 fragmentado sin `sidx` antes del
 primer fragmento, WebM sin `Cues`. Media3 se niega a recortarlos desde otro punto que no sea el
-segundo cero (`IllegalClippingException`, «not seekable to start»). El tramo de un clip rara vez
-parte en cero: en clips de más de un minuto parte a un quinto de la duración y, con la revisión
-visual encendida, en la ventana que mejor calza con la escena.
+segundo cero (`IllegalClippingException`, «not seekable to start»). El MP4 fragmentado sin índice se reconoce antes de inspeccionarlo: su tramo automático parte en cero y
+la revisión visual evalúa una ventana fija al inicio, con muestras hasta el largo del tramo más 0,5 s.
+Para los demás archivos sigue la elección anterior: en clips de más de un minuto parte a un quinto de
+la duración y, con la revisión visual encendida, en la ventana que mejor calza con la escena.
 
-Cuando eso pasa el clip no se descarta. Se prepara de nuevo con
+Si Media3 todavía rechaza el inicio (por ejemplo, WebM sin Cues o video propio), el clip no se descarta. Se prepara de nuevo con
 `ClippingConfiguration.setAllowUnseekableMedia(true)`: Media3 lee el archivo desde el principio y
 descarta los cuadros anteriores al inicio. Ese tramo previo se decodifica entero, así que en los
 clips encontrados por la app el inicio se acerca a `RenderReuse.UNSEEKABLE_PREROLL_MS` (30 s) si
