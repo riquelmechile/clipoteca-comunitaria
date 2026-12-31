@@ -52,7 +52,7 @@ internal fun ScriptScreen(
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             OutlinedTextField(
                 settings.title, { saveSettings(settings.copy(title = it.take(120))) },
-                label = { Text("Título del video") }, enabled = enabled, modifier = Modifier.fillMaxWidth(),
+                label = { Text("Título del video") }, enabled = enabled, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp),
             )
             Text("Formato", style = MaterialTheme.typography.titleLarge)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -68,7 +68,7 @@ internal fun ScriptScreen(
                                     if (aspect == "9:16") 12.dp else 20.dp,
                                     if (aspect == "16:9") 12.dp else 20.dp,
                                 ).border(1.dp, if (selected) Noche else Bruma, RoundedCornerShape(2.dp)))
-                                Text(name, style = MaterialTheme.typography.bodySmall)
+                                Text(name, style = MaterialTheme.typography.bodySmall, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal)
                             }
                         },
                         modifier = Modifier.weight(1f).heightIn(min = 48.dp),
@@ -403,7 +403,7 @@ private fun CreateStart(
                         ScriptEngine.MANUAL -> "Falta elegir quién escribe el guion."
                         else -> "El guion se escribe con ${motor.label}."
                     }, color = Bruma)
-                    TextButton(onClick = { generate(false, false) }, enabled = enabled) { Text("Cambiar", color = if (enabled) Menta else Bruma) }
+                    TextButton(onClick = { generate(false, false) }, enabled = enabled, colors = ButtonDefaults.textButtonColors(contentColor = Menta)) { Text("Cambiar") }
                 }
                 if (count > 0) Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClick = edit),
                     verticalAlignment = Alignment.CenterVertically) {

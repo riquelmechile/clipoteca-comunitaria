@@ -144,9 +144,10 @@ internal fun Choice(label:String,values:List<String>,value:String,enabled:Boolea
 @Composable
 internal fun ClipMark(modifier: Modifier = Modifier, primero: Color = Menta, medio: Color = Ambar, armando: Boolean = false) {
     val context = LocalContext.current
-    val animate = armando && remember(context) {
+    val animationsEnabled = remember(context, armando) {
         android.provider.Settings.Global.getFloat(context.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) != 0f
     }
+    val animate = armando && animationsEnabled
     val shift = if (animate) {
         val transition = rememberInfiniteTransition(label = "clip")
         val x by transition.animateFloat(14f, 0f, infiniteRepeatable(
@@ -198,7 +199,7 @@ internal fun SecondaryAction(text: String, enabled: Boolean = true, onClick: () 
 @Composable
 internal fun ChoiceChip(text: String, selected: Boolean, enabled: Boolean, onClick: () -> Unit) {
     FilterChip(selected = selected, onClick = onClick, enabled = enabled,
-        modifier = Modifier.heightIn(min = 48.dp), shape = RoundedCornerShape(50),
+        modifier = Modifier.minimumInteractiveComponentSize().height(40.dp), shape = RoundedCornerShape(50),
         colors = FilterChipDefaults.filterChipColors(selectedContainerColor = Menta, selectedLabelColor = Noche),
         label = { Text(text, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal) })
 }
