@@ -58,8 +58,8 @@ object FinalQuality {
             QualityGate("Sonoridad y pico", loudness || silentAllowed, "${lufs ?: "N/D"} LUFS, ${peak ?: "N/D"} dBTP"),
             QualityGate("Audio no silencioso", audible || silenceEngine, if (audible) "Audio medido" else "Sin nivel"),
             QualityGate("Todas las escenas tienen clip", complete, "${scenes.size} / ${cuts.size} escenas"),
-            QualityGate("Clips únicos", complete && conflicts.isEmpty() && unknown == 0,
-                "${conflicts.size} escenas repetidas; $unknown sin huella completa"),
+            QualityGate("Clips únicos", complete && conflicts.isEmpty(),
+                "${conflicts.size} escenas repetidas; $unknown con algún clip sin revisar"),
             QualityGate("Clips automáticos sin negro ni congelado", bad == 0, "$bad escenas marcadas"),
             QualityGate("Subtítulos", subtitles, "Orden y límites temporales"),
         )

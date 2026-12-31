@@ -40,4 +40,19 @@ class ClipQualityTest {
         assertTrue(ClipQuality.series(samples(dark), photo = true).black)
         assertFalse(ClipQuality.series(emptyList()).reviewed)
     }
+
+    @Test fun keyFramesOnly() {
+        fun samples(vararg frames: GrayFrame) = frames.mapIndexed { i, f -> FrameSample(i * .5, f) }
+        val repeated = ClipQuality.series(samples(normal, normal, normal, normal, normal), exact = false)
+        assertFalse(repeated.frozen)
+        assertTrue(repeated.reviewed)
+        assertFalse(ClipQuality.series(samples(normal, dark, dark, other), exact = false).black)
+        assertTrue(ClipQuality.series(samples(dark, dark, dark), exact = false).black)
+    }
+
+    @Test fun fingerprintFrame() {
+        fun samples(vararg frames: GrayFrame) = frames.mapIndexed { i, f -> FrameSample(i * .5, f) }
+        assertEquals(ClipQuality.phash(other), ClipQuality.series(samples(normal, normal, normal), center = other).hash)
+        assertEquals(ClipQuality.phash(other), ClipQuality.series(samples(normal, other, normal)).hash)
+    }
 }

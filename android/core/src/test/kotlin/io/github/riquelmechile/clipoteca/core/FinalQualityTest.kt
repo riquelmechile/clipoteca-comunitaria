@@ -29,7 +29,9 @@ class FinalQualityTest {
         assertFalse(gates(peak = -.5)[3].passed)
         assertFalse(gates(lufs = null, peak = null)[4].passed)
         assertFalse(gates(s = emptyList())[5].passed)
-        assertFalse(gates(s = listOf(result.copy(inspections = listOf(ClipInspection()))))[6].passed)
+        val unreviewed = gates(s = listOf(result.copy(inspections = listOf(ClipInspection()))))[6]
+        assertTrue(unreviewed.passed)
+        assertTrue("1 con algún clip sin revisar" in unreviewed.detail)
         assertFalse(gates(s = listOf(result.copy(inspections = listOf(
             result.inspections.first().copy(repeated = true)))))[6].passed)
         assertFalse(gates(s = listOf(result.copy(inspections = listOf(

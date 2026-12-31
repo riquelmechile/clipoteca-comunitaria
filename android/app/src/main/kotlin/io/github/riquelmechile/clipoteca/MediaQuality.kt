@@ -19,7 +19,8 @@ import kotlin.math.roundToInt
 
 internal object MediaQuality {
     // No queue: a native decoder that ignores cancellation cannot accumulate more work.
-    private val worker = ThreadPoolExecutor(0, 1, 10, TimeUnit.SECONDS, SynchronousQueue<Runnable>()) { task ->
+    // Two threads, so one decoder that is slow to return does not leave the next clip unreviewed.
+    private val worker = ThreadPoolExecutor(0, 2, 10, TimeUnit.SECONDS, SynchronousQueue<Runnable>()) { task ->
         Thread(task, "clip-inspection").apply { isDaemon = true }
     }
 
@@ -43,36 +44,50 @@ internal object MediaQuality {
     suspend fun inspect(
         context: Context, uri: Uri, beginMs: Long, lengthMs: Long, photo: Boolean = false,
     ): ClipInspection = withContext(Dispatchers.IO) {
-        val deadline = SystemClock.elapsedRealtime() + 2000
-        fun checkTime() {
-            check(!Thread.currentThread().isInterrupted && SystemClock.elapsedRealtime() < deadline)
-        }
+        val started = SystemClock.elapsedRealtime()
+        // No new frame is requested after the budget; the caller waits a little longer for the one in flight.
+        val budget = started + 1500
+        val deadline = started + 2500
+        fun expired() = Thread.currentThread().isInterrupted || SystemClock.elapsedRealtime() >= budget
         val future = try {
             worker.submit<ClipInspection> {
-                checkTime()
                 if (photo) {
+                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+                    var shrink = 1
+                    while (bounds.outWidth / (shrink * 2) >= 256) shrink *= 2
+                    val options = BitmapFactory.Options().apply { inSampleSize = shrink }
                     val bitmap = context.contentResolver.openInputStream(uri)?.use {
-                        BitmapFactory.decodeStream(it)
+                        BitmapFactory.decodeStream(it, null, options)
                     } ?: error("Sin foto")
                     val frame = try { gray(bitmap) } finally { bitmap.recycle() }
-                    checkTime()
                     ClipQuality.series(listOf(FrameSample(0.0, frame)), photo = true)
                 } else {
                     val retriever = MediaMetadataRetriever()
                     try {
                         retriever.setDataSource(context, uri)
-                        val count = (ceil(lengthMs / 500.0).toInt() + 1).coerceIn(2, 12)
-                        val samples = (0 until count).map { i ->
-                            checkTime()
-                            val offset = lengthMs.toDouble() * i / (count - 1)
+                        val mime = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_MIMETYPE)
+                            .orEmpty().lowercase()
+                        // For Matroska and WebM the platform returns key frames only, whatever time is asked.
+                        val exact = "webm" !in mime && "matroska" !in mime
+                        val count = if (lengthMs < 500) 1 else (ceil(lengthMs / 500.0).toInt() + 1).coerceIn(2, 12)
+                        fun sample(i: Int): FrameSample {
+                            val offset = if (count == 1) lengthMs / 2.0 else lengthMs.toDouble() * i / (count - 1)
                             val time = beginMs + offset.toLong().coerceAtMost((lengthMs - 1).coerceAtLeast(0))
                             val bitmap = retriever.getFrameAtTime(time * 1000, MediaMetadataRetriever.OPTION_CLOSEST)
                                 ?: error("Sin cuadro")
                             val frame = try { gray(bitmap) } finally { bitmap.recycle() }
-                            FrameSample(offset / 1000, frame)
+                            return FrameSample(offset / 1000, frame)
                         }
-                        checkTime()
-                        ClipQuality.series(samples)
+                        // The middle frame goes first: the fingerprint must not depend on how many frames fit.
+                        val middle = sample(count / 2)
+                        val samples = mutableListOf(middle)
+                        for (i in 0 until count) {
+                            if (i == count / 2) continue
+                            if (expired()) break
+                            samples += sample(i)
+                        }
+                        ClipQuality.series(samples.sortedBy { it.seconds }, center = middle.frame, exact = exact)
                     } finally {
                         retriever.release()
                     }
@@ -82,8 +97,7 @@ internal object MediaQuality {
             return@withContext ClipInspection()
         }
         try {
-            val result = future.get((deadline - SystemClock.elapsedRealtime()).coerceAtLeast(1), TimeUnit.MILLISECONDS)
-            if (SystemClock.elapsedRealtime() <= deadline) result else ClipInspection()
+            future.get((deadline - SystemClock.elapsedRealtime()).coerceAtLeast(1), TimeUnit.MILLISECONDS)
         } catch (_: Exception) {
             ClipInspection()
         } finally {
@@ -103,9 +117,14 @@ internal object MediaQuality {
                     f.getLong(MediaFormat.KEY_DURATION) / 1e6
                 } else 0.0
                 if (mime.startsWith("video/")) {
+                    // A vertical video is stored lying down with a rotation mark.
+                    val turned = f.containsKey(MediaFormat.KEY_ROTATION) &&
+                        f.getInteger(MediaFormat.KEY_ROTATION) % 180 != 0
+                    val width = f.getInteger(MediaFormat.KEY_WIDTH)
+                    val height = f.getInteger(MediaFormat.KEY_HEIGHT)
                     result = result.copy(videoTracks = result.videoTracks + 1,
                         duration = maxOf(result.duration, duration),
-                        width = f.getInteger(MediaFormat.KEY_WIDTH), height = f.getInteger(MediaFormat.KEY_HEIGHT))
+                        width = if (turned) height else width, height = if (turned) width else height)
                 } else if (mime.startsWith("audio/")) {
                     result = result.copy(audioTracks = result.audioTracks + 1,
                         duration = maxOf(result.duration, duration))

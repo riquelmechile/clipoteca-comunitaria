@@ -80,7 +80,13 @@ object ClipQuality {
         return low.fold(0L) { hash, value -> (hash shl 1) or if (value > median) 1L else 0L }
     }
 
-    fun series(samples: List<FrameSample>, photo: Boolean = false): ClipInspection {
+    /**
+     * [center] is the frame the fingerprint comes from when the caller sampled it apart.
+     * [exact] is false when the frames are only key frames: equal frames then prove nothing.
+     */
+    fun series(
+        samples: List<FrameSample>, photo: Boolean = false, center: GrayFrame? = null, exact: Boolean = true,
+    ): ClipInspection {
         if (samples.isEmpty()) return ClipInspection()
         require(samples.all { it.seconds.isFinite() && it.seconds >= 0 })
         require(samples.zipWithNext().all { (a, b) -> b.seconds > a.seconds })
@@ -98,8 +104,9 @@ object ClipQuality {
             }
         }
         val middle = (samples.first().seconds + samples.last().seconds) / 2
-        val center = samples.minByOrNull { abs(it.seconds - middle) } ?: samples.first()
-        return ClipInspection(samples.size, phash(center.frame), blackRun, frozen)
+        val chosen = center ?: (samples.minByOrNull { abs(it.seconds - middle) } ?: samples.first()).frame
+        if (!exact) return ClipInspection(samples.size, phash(chosen), samples.all { black(it.frame) }, false)
+        return ClipInspection(samples.size, phash(chosen), blackRun, frozen)
     }
 
     fun repeats(hash: Long?, others: Iterable<ClipInspection>): Boolean =
