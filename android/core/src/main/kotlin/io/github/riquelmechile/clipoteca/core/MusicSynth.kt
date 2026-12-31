@@ -29,11 +29,14 @@ class MusicSynth(
         private val layer = event.layer
         private val step = 440.0 * 2.0.pow((event.midi - 69) / 12.0) * SIZE / RATE
         private val cutoff = 1 - exp(-2 * PI * (180 + event.brightness * 3100) / RATE)
-        private val release = min(event.duration / 2 + 1, if (layer == Layer.PAD) 12000 else 4800)
+        // Whatever sounds until the end of the piece fades for a second: that is the ending.
+        private val closing = event.start + event.duration >= plan.sampleCount - 4802
+        private val release = min(event.duration / 2 + 1,
+            if (closing) 48000 else if (layer == Layer.PAD) 12000 else 4800)
         // A rise swells for its whole length; every other voice has a short attack.
         private val attack = if (layer == Layer.RISE) max(1, event.duration - release) else
             min(event.duration / 3 + 1, when (layer) {
-                Layer.PAD -> 9000
+                Layer.PAD -> 12000
                 Layer.CHORD -> if (plan.genre == "epic") 1400 else 260
                 else -> 120
             })

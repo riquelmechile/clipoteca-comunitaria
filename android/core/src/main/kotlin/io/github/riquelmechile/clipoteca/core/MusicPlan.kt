@@ -28,6 +28,7 @@ data class MusicPlan(
 
 object MusicComposer {
     private const val RATE = 48000
+    private const val PAD_OVERLAP = 0.25
     private fun frame(s: Double) = (s * RATE).roundToInt()
     fun voiceWindows(start: Double, duration: Double, end: Double, words: List<Word>): List<VoiceWindow> {
         val stop = min(end, start + duration)
@@ -88,8 +89,12 @@ object MusicComposer {
         val total = totalBeats * beat
         val limit = frame(total)
         val starts = scenes.runningFold(0) { sum, scene -> sum + scene.beats }
-        val climax = scenes.indices.first { starts[it + 1] >= totalBeats * 0.65 }
-        val sections = mutableListOf<ScoreSection>()
+        // A steady bed: the same layers from start to end, whatever the cuts are. The cuts still
+        // fall on a beat because every scene lasts a whole number of beats.
+        val energy = 0.55
+        val sections = scenes.indices.map { ScoreSection(it, "fondo", energy) }
+        val windows = scenes.flatMap { it.voice }.map { frame(it.start) to frame(it.end) }
+        val soundEnd = max(0.0, total - 0.10)
         val bars = mutableListOf<ScoreBar>()
         val events = mutableListOf<NoteEvent>()
         var previous = listOf(55, 60, 64)
@@ -109,131 +114,92 @@ object MusicComposer {
                 notes.sumOf { n -> previous.minOf { abs(n - it) } }
             } ?: base.map { 48 + Math.floorMod(it, 12) }.sorted()
         }
-        for ((index, scene) in scenes.withIndex()) {
-            val begin = starts[index] * beat
-            val end = starts[index + 1] * beat
-            val final = index == scenes.lastIndex
-            val energy = when {
-                scenes.size <= 2 -> 0.55
-                index <= climax -> 0.22 + 0.72 * index / max(1, climax)
-                else -> 0.94 - 0.62 * (index - climax) / max(1, scenes.lastIndex - climax)
+        fun emit(layer: Layer, at: Double, duration: Double, midi: Int, gain: Double, bright: Double) {
+            val s = frame(max(0.0, at))
+            val e = min(frame(min(soundEnd, at + duration)), limit)
+            if (e <= s) return
+            if (layer == Layer.MELODY && windows.any { s < it.second && e > it.first }) return
+            events += NoteEvent(layer, s, e - s, midi, gain, bright)
+        }
+        fun phrase(at: Double, stop: Double, chord: List<Int>) {
+            val transform = appearance++ % 4
+            var cursor = at
+            for (j in motif.indices) {
+                val span = rhythm[j] * beat * if (transform == 3) 2 else 1
+                if (cursor + span > stop + 1e-8) break
+                val d = if (transform == 2) 6 - motif[j] else motif[j]
+                val n = if (rhythm[j] == 1.0 || j == motif.lastIndex)
+                    chord[j % chord.size] + 12 else pitch(d) + 12
+                val shifted = if (transform == 1 && rhythm[j] != 1.0 && j != motif.lastIndex)
+                    n + chord.first() - tonic else n
+                emit(Layer.MELODY, cursor, span * 0.88, shifted.coerceIn(60, 88), 0.42, 0.55)
+                cursor += span
             }
-            val section = if (index == 0) "intro" else if (final) "outro"
-                else if (((index - 1) / 2) % 2 == 0) "A" else "B"
-            sections += ScoreSection(index, section, energy)
-            val windows = scene.voice.map { frame(it.start) to frame(it.end) }
-            val soundEnd = if (final) max(begin, total - 0.10) else end
-            fun emit(layer: Layer, at: Double, duration: Double, midi: Int, gain: Double, bright: Double) {
-                val s = frame(max(begin, at))
-                val e = min(frame(min(soundEnd, at + duration)), limit)
-                if (e <= s) return
-                val spoken = windows.any { s < it.second && e > it.first }
-                if (spoken && (layer == Layer.MELODY || layer == Layer.FILL)) return
-                val soft = spoken && (layer == Layer.SNARE || layer == Layer.HAT)
-                events += NoteEvent(layer, s, e - s, midi, gain * if (soft) 0.5 else 1.0, bright)
+        }
+        // The last chord rings for at least 1.6 s and the bar before it is the dominant.
+        val finalBeat = max(0, totalBeats - ceil(1.6 / beat).toInt())
+        var local = 0
+        var bar = 0
+        while (local < totalBeats) {
+            var span = min(4, totalBeats - local)
+            if (local < finalBeat && local + span > finalBeat) span = finalBeat - local
+            val ending = local >= finalBeat
+            if (ending) span = totalBeats - local
+            val a = local * beat
+            val d = span * beat
+            val degree = when {
+                ending -> 1
+                local + span == finalBeat -> 5
+                else -> progressions[(bar / 8) % 2][bar % 4]
             }
-            fun phrase(at: Double, stop: Double, chord: List<Int>, layer: Layer) {
-                val transform = appearance++ % 4
-                var cursor = at
-                val count = if (layer == Layer.FILL) min(4, motif.size) else motif.size
-                for (j in 0 until count) {
-                    val span = if (layer == Layer.FILL) (stop - at) / count
-                        else rhythm[j] * beat * if (transform == 3) 2 else 1
-                    if (cursor + span > stop + 1e-8) break
-                    val d = if (transform == 2) 6 - motif[j] else motif[j]
-                    val n = if (rhythm[j] == 1.0 || j == count - 1)
-                        chord[j % chord.size] + 12 else pitch(d) + 12
-                    val shifted = if (transform == 1 && rhythm[j] != 1.0 && j != count - 1)
-                        n + chord.first() - tonic else n
-                    emit(layer, cursor, span * if (layer == Layer.FILL) 1.0 else 0.88,
-                        shifted.coerceIn(60, 88), 0.42, 0.55)
-                    cursor += span
+            val chord = voicing(degree)
+            previous = chord
+            val scene = starts.indexOfLast { it <= local }.coerceAtMost(scenes.lastIndex)
+            bars += ScoreBar(scene, frame(a), span, degree, chord)
+            for (n in chord) {
+                // A pad overlaps the next bar by its release, so the bed never dips at a bar line.
+                emit(Layer.PAD, a, d + PAD_OVERLAP, n, 0.36 + 0.16 * energy, 0.30)
+                if (genre == "ambient") continue
+                if (ending) {
+                    emit(Layer.CHORD, a, d, n, 0.30, 0.32)
+                    continue
+                }
+                val step = when (genre) {
+                    "epic" -> 0.5
+                    "upbeat" -> 1.0
+                    else -> span.toDouble()
+                }
+                var b = if (genre == "upbeat") 0.5 else 0.0
+                while (b < span) {
+                    emit(Layer.CHORD, a + b * beat, min(step * beat * 0.85, d - b * beat), n, 0.30, 0.32)
+                    b += step
                 }
             }
-            if (index > 0) emit(Layer.ACCENT, begin, 0.4, tonic + 24, energy * 0.6, 0.65)
-            val finalBeat = if (final) max(0, scene.beats - ceil(1.6 / beat).toInt()) else scene.beats
-            var local = 0
-            var bar = 0
-            while (local < scene.beats) {
-                var span = min(4, scene.beats - local)
-                if (final && local < finalBeat && local + span > finalBeat) span = finalBeat - local
-                val ending = final && local >= finalBeat
-                if (ending) span = scene.beats - local
-                val a = begin + local * beat
-                val d = span * beat
-                val progression = progressions[((max(0, index - 1) / 2) + bar / 8) % 2]
-                val degree = when {
-                    ending -> 1
-                    final && local + span == finalBeat -> 5
-                    !final && local + span == scene.beats && span < 4 -> 5
-                    local == 0 && index > 0 && bars.last().degree == 5 -> 1
-                    local == 0 && index > 0 && progression[bar % 4] == bars.last().degree ->
-                        progression.firstOrNull { it != bars.last().degree } ?: 4
-                    else -> progression[bar % 4]
-                }
-                val chord = voicing(degree)
-                previous = chord
-                bars += ScoreBar(index, frame(a), span, degree, chord)
-                for (n in chord) {
-                    emit(Layer.PAD, a, d, n, 0.36 + 0.16 * energy, 0.30)
-                    if (energy >= 0.35 && genre != "ambient") {
-                        val step = when (genre) {
-                            "epic" -> 0.5
-                            "upbeat" -> 1.0
-                            else -> span.toDouble()
-                        }
-                        var b = if (genre == "upbeat") 0.5 else 0.0
-                        while (b < span) {
-                            emit(Layer.CHORD, a + b * beat, min(step * beat * 0.85, d - b * beat),
-                                n, 0.30, 0.32)
-                            b += step
+            // Legato bass: each note overlaps the next one by its release.
+            emit(Layer.BASS, a, if (ending) d else d + 0.1, pitch(degree - 1) - 12, 0.40, 0.25)
+            if (!ending && genre != "ambient") {
+                for (b in 0 until span) {
+                    val at = a + b * beat
+                    if (b == 0 || (tempo != "medio" && genre == "upbeat")) {
+                        emit(Layer.KICK, at, 0.23, 32, energy * 0.7, 0.4)
+                    }
+                    if (genre != "epic" && (if (tempo == "medio") b == 2 else b % 2 == 1)) {
+                        emit(Layer.SNARE, at, 0.12, 45, energy * 0.28, 0.5)
+                    }
+                    if (genre != "epic") {
+                        val divisions = if (tempo == "doble") 4 else 2
+                        repeat(divisions) { h ->
+                            val off = if (genre == "lofi" && divisions == 2 && h == 1) 0.58
+                                else h.toDouble() / divisions
+                            emit(Layer.HAT, at + off * beat, 0.055, 80, energy * 0.18, 0.6)
                         }
                     }
                 }
-                val root = pitch(degree - 1) - 12
-                if (energy > 0.7 && genre != "ambient" && !ending) {
-                    repeat(span * 2) { b ->
-                        emit(Layer.BASS, a + b * beat / 2, beat * 0.40,
-                            root + if (b % 4 == 3) 7 else 0, 0.48, 0.28)
-                    }
-                } else emit(Layer.BASS, a, d * 0.94, root, 0.40, 0.25)
-                if (!ending && genre != "ambient") {
-                    for (b in 0 until span) {
-                        val at = a + b * beat
-                        if (energy >= 0.35 && (b == 0 || (tempo != "medio" &&
-                                genre == "upbeat") || (energy > 0.7 && b == 2))) {
-                            emit(Layer.KICK, at, 0.23, 32, energy * 0.7, 0.4)
-                        }
-                        if (energy >= 0.35 && genre != "epic" &&
-                            (if (tempo == "medio") b == 2 else b % 2 == 1)) {
-                            emit(Layer.SNARE, at, 0.12, 45, energy * 0.4, 0.5)
-                        }
-                        if (genre != "epic") {
-                            val divisions = if (tempo == "doble") 4 else 2
-                            repeat(divisions) { h ->
-                                val off = if (genre == "lofi" && divisions == 2 && h == 1) 0.58
-                                    else h.toDouble() / divisions
-                                emit(Layer.HAT, at + off * beat, 0.055, 80, energy * 0.25, 0.6)
-                            }
-                        }
-                    }
-                }
-                if (!ending && energy >= 0.35 && windows.none { frame(a) < it.second && frame(a + d) > it.first }) {
-                    phrase(a, a + d, chord, Layer.MELODY)
-                }
-                local += span
-                bar++
             }
-            if (index + 1 == climax && genre != "ambient") {
-                emit(Layer.RISE, max(begin, end - 4 * beat), min(4 * beat, end - begin),
-                    42, 0.48, 0.7)
-            }
-            val lastVoice = scene.voice.maxOfOrNull { it.end } ?: begin
-            val tail = max(begin, lastVoice + 0.05)
-            if (!final && end - lastVoice >= 0.5) phrase(tail, end, previous, Layer.FILL)
-            if (final && soundEnd > tail + 0.05) {
-                emit(Layer.MELODY, tail, soundEnd - tail, tonic + 12, 0.48, 0.4)
-            }
+            // The motif only plays in a bar where nobody speaks.
+            if (!ending && windows.none { frame(a) < it.second && frame(a + d) > it.first }) phrase(a, a + d, chord)
+            local += span
+            bar++
         }
         return MusicPlan(genre, bpm, seed, tonic, mode, tempo, limit, sections, bars, events.sortedBy { it.start })
     }
@@ -253,7 +219,8 @@ class VoiceGain {
     }
     fun gain(): Double {
         if (count == 0L) return 1.0
-        return min((0.1 / sqrt(squares / count)).coerceIn(10.0.pow(-0.6), 10.0.pow(0.6)), 0.95 / peak)
+        // -16 dBFS RMS: with the mixer's 0.05 threshold the bed sits about 17 dB under the voice.
+        return min((0.16 / sqrt(squares / count)).coerceIn(10.0.pow(-0.6), 10.0.pow(0.6)), 0.95 / peak)
     }
 }
 

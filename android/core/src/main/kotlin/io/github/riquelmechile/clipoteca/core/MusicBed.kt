@@ -57,11 +57,7 @@ class MusicBed(
     private val melody = FloatArray(period)
     private val intro = frames(sceneStarts.getOrNull(1) ?: 4 * beat)
     private val outro = frames(sceneStarts.last())
-    private val cuts = sceneStarts.drop(1).map { frames(it) }.distinct()
     private val random = Random(0x434c4950)
-    private val hitLead = frames(0.4)
-    private val hitTail = frames(0.6)
-    private val hit = FloatArray(hitLead + hitTail)
     private val closing = FloatArray(frames(2.1))
     private val closingStart = frames(max(0.0, total - 2.1))
 
@@ -87,7 +83,6 @@ class MusicBed(
             }
         }
         chord(closing, 0.0, score.chords.first().map { it + 12 }, 1.9, 0.8, mood == "chill", false)
-        accents()
     }
 
     private fun white() = random.nextDouble() * 2.0 - 1.0
@@ -176,23 +171,6 @@ class MusicBed(
         }
     }
 
-    private fun accents() {
-        var pink = 0.0
-        add(hit, 0.0, 0.4, 0.12, false) { t ->
-            val noise = white()
-            pink = 0.94 * pink + 0.06 * noise
-            (pink * 2.5 + noise * 0.15) * edge(t, 0.4, 0.35, 0.05)
-        }
-        var previous = 0.0
-        add(hit, 0.4, 0.6, 0.05 * 0.6, false) { t ->
-            val noise = white()
-            val high = (noise - previous) * 0.5
-            previous = noise
-            val metal = sin(2 * PI * 3971 * t) * sin(2 * PI * 5639 * t)
-            (high + metal) * 0.5 * exp(-t / 0.18) * edge(t, 0.6, 0.001, 0.05)
-        }
-    }
-
     /**
      * Fill a caller-owned block at an absolute sample offset. Layers are circular (including tails),
      * so the 16-beat phrase repeats without resetting oscillator tails at its boundary.
@@ -202,7 +180,6 @@ class MusicBed(
         check()
         val fade = frames(0.005)
         val endFade = frames(0.02)
-        val activeCuts = cuts.filter { it - hitLead < start + count && it + hitTail > start }
         for (i in 0 until count) {
             val p = start + i
             val index = p % period
@@ -211,10 +188,6 @@ class MusicBed(
             var sample = keysAndHat[index] + rhythm[index] * up + melody[index] * up * down
             val close = p - closingStart
             if (close in closing.indices) sample += closing[close]
-            for (cut in activeCuts) {
-                val h = p - cut + hitLead
-                if (h in hit.indices) sample += hit[h]
-            }
             val envelope = min(p.toDouble() / fade, (sampleCount - 1 - p).toDouble() / endFade)
                 .coerceIn(0.0, 1.0)
             destination[i] = (sample * envelope).coerceIn(-1.0, 1.0).toFloat()
@@ -235,7 +208,8 @@ class MusicMixer(private val volume: Double) {
     init { require(volume.isFinite() && volume in 0.0..1.0) }
     private var power = 0.0
     private val attack = exp(-1.0 / (MusicBed.RATE * 0.022))
-    private val release = exp(-1.0 / (MusicBed.RATE * 0.420))
+    // Slow release: the bed barely comes back in the short gap between two scenes.
+    private val release = exp(-1.0 / (MusicBed.RATE * 1.2))
     private val thresholdDb = 20 * log10(THRESHOLD)
 
     fun gain(voice: Float): Double {
