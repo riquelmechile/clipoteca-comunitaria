@@ -98,4 +98,31 @@ class ArchiveClipsTest {
         assertNull(ArchiveClips.peerFile(json("{}")))
         assertNull(ArchiveClips.archiveFile(json("{}"), "x"))
     }
+
+    @Test fun internetArchiveOffersOnlyFilesThatCanArrive() {
+        val both = json("""{"metadata":{"identifier":"film"},"files":[
+            {"name":"film.mp4","format":"h.264","size":"63900000","source":"derivative"},
+            {"name":"film_512kb.mp4","format":"512Kb MPEG4","size":"9000000","source":"derivative"}]}""")
+        assertEquals("https://archive.org/download/film/film_512kb.mp4", ArchiveClips.archiveFile(both, "film")?.url)
+        val heavy = json("""{"metadata":{"identifier":"film"},"files":[
+            {"name":"film.mp4","format":"h.264","size":"63900000","source":"derivative"}]}""")
+        assertNull(ArchiveClips.archiveFile(heavy, "film"))
+        val light = json("""{"metadata":{"identifier":"clip"},"files":[
+            {"name":"clip.mp4","format":"h.264","size":"7000000","source":"derivative"},
+            {"name":"clip_512kb.mp4","format":"512Kb MPEG4","size":"3000000","source":"derivative"}]}""")
+        assertEquals("https://archive.org/download/clip/clip.mp4", ArchiveClips.archiveFile(light, "clip")?.url)
+    }
+
+    @Test fun slowDownloadsAreGivenUp() {
+        // 64 MB at half a megabyte per second does not fit in 40 s.
+        assertTrue(DownloadPace.hopeless(64_000_000, 2_000_000, 4_000, 40_000))
+        // 8 MB at one megabyte per second does.
+        assertFalse(DownloadPace.hopeless(8_000_000, 4_000_000, 4_000, 40_000))
+        // Speed is not judged before the probe time.
+        assertFalse(DownloadPace.hopeless(64_000_000, 100_000, 3_999, 40_000))
+        // With the size unknown only the budget counts.
+        assertFalse(DownloadPace.hopeless(0, 1, 30_000, 40_000))
+        assertTrue(DownloadPace.hopeless(0, 1, 40_000, 40_000))
+        assertTrue(DownloadPace.hopeless(8_000_000, 7_999_999, 40_000, 40_000))
+    }
 }

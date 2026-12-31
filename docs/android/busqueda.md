@@ -33,3 +33,14 @@ Los detalles técnicos y el JSON incluyen puntajes y palabras por clip, descarte
 
 No se portaron los nombres propios/alias geográficos de place_names, las categorías de Commons, lugares y jerarquías,
 verificación cruzada, clases de Wikidata ni concurrencia por host de related.py. Tampoco la compuerta visual CLIP.
+
+## Plazo de las descargas
+
+Cada escena tiene 60 s para encontrar su clip (90 s al cambiar uno). El plazo también rige mientras un
+archivo baja: a los 4 s se mide la velocidad y, si con ella el archivo no alcanza a llegar antes del plazo
+más 20 s de gracia, la descarga se abandona y se prueba el candidato siguiente. Queda el aviso
+«una descarga iba demasiado lenta y se saltó» con el nombre de la fuente.
+
+Internet Archive sirve cerca de medio megabyte por segundo (medido el 31-dic-2026: 12 MB en 22,5 s) y casi
+todo lo que tiene son películas completas de 60 a 300 MB. Por eso de esa fuente solo se ofrecen archivos de
+hasta 16 MiB; un ítem sin una versión de ese tamaño se descarta sin bajarlo.

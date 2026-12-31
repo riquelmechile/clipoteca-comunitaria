@@ -44,6 +44,24 @@ data class StockClip(
     val description: String = "",
 )
 
+/** Decides when a clip download is not worth waiting for. */
+object DownloadPace {
+    /** Time a download gets before its speed is judged. */
+    const val PROBE_MS = 4_000L
+
+    /** How far past the scene deadline a download that is about to finish may run. */
+    const val GRACE_MS = 20_000L
+
+    /**
+     * Whether a download cannot arrive in time: the budget is spent, or after [PROBE_MS] its speed
+     * says the [bytes] of the file will not fit in [budgetMs]. With [bytes] unknown (0 or less)
+     * only the budget counts.
+     */
+    fun hopeless(bytes: Long, done: Long, elapsedMs: Long, budgetMs: Long): Boolean =
+        elapsedMs >= budgetMs ||
+            (bytes > 0 && elapsedMs >= PROBE_MS && bytes.toDouble() * elapsedMs > done.toDouble() * budgetMs)
+}
+
 object StockClips {
     const val MAX_BYTES = 300L * 1024 * 1024
 

@@ -1,6 +1,7 @@
 package io.github.riquelmechile.clipoteca
 
 import android.os.SystemClock
+import io.github.riquelmechile.clipoteca.core.DownloadPace
 import io.github.riquelmechile.clipoteca.core.Hls
 import io.github.riquelmechile.clipoteca.core.StockClips
 import io.github.riquelmechile.clipoteca.core.StockFile
@@ -40,8 +41,16 @@ internal suspend fun scopedRequest(
 }
 
 internal suspend fun scopedDownload(file: StockFile, local: File, deadline: Long) {
+    val began = SystemClock.elapsedRealtime()
+    val budget = deadline + DownloadPace.GRACE_MS - began
     scopedRequest(file.url, file, deadline) { input ->
-        local.outputStream().use { copyBounded(input, it, StockClips.MAX_BYTES) }
+        local.outputStream().use { output ->
+            copyBounded(input, output, StockClips.MAX_BYTES) { done ->
+                require(!DownloadPace.hopeless(file.bytes, done, SystemClock.elapsedRealtime() - began, budget)) {
+                    "Descarga demasiado lenta"
+                }
+            }
+        }
     }
 }
 

@@ -74,9 +74,10 @@ private fun App(resumeCount: Int){
     val update by UpdateStore.state.collectAsState()
     val generator by GeneratorStore.state.collectAsState()
     val canRender = !state.running && !update.busy && !generator.generating
-    DisposableEffect(generator.generating) {
+    // Also while models download: with the screen off the phone may put the transfer to sleep.
+    DisposableEffect(generator.busy) {
         val window = (context as? ComponentActivity)?.window
-        if (generator.generating) window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        if (generator.busy) window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         onDispose { window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
     }
     var tab by rememberSaveable { mutableStateOf("Guion") }

@@ -10,6 +10,12 @@ object ArchiveClips {
     fun JsonObject.s(key: String): String = (get(key) as? JsonPrimitive)?.contentOrNull.orEmpty()
     private fun JsonObject.n(key: String): Long = s(key).toLongOrNull() ?: 0
     private const val COMMONS_HEAVY_BYTES = 32L * 1024 * 1024
+
+    /**
+     * Internet Archive serves at about half a megabyte per second and most of its items are whole
+     * films. A file above this size cannot arrive within the time a scene has, so it is not offered.
+     */
+    const val ARCHIVE_HEAVY_BYTES = 16L * 1024 * 1024
     private fun JsonObject.d(key: String): Double = s(key).toDoubleOrNull()
         ?.takeIf { it.isFinite() && it > 0 } ?: 0.0
     fun encode(value: String): String = URLEncoder.encode(value, "UTF-8").replace("+", "%20")
@@ -243,7 +249,7 @@ object ArchiveClips {
             if (name.split('/').any { part -> part in setOf("", ".", "..") } ||
                 name.any { ch -> ch in "\\\u0000?#" }) return@mapNotNull null
             val size = row.n("size")
-            if (size <= 0) return@mapNotNull null
+            if (size <= 0 || size > ARCHIVE_HEAVY_BYTES) return@mapNotNull null
             val url = "https://archive.org/download/" + encode(id) + "/" +
                 name.split('/').joinToString("/") { part -> encode(part) }
             val media = file(url, bytes = size) ?: return@mapNotNull null

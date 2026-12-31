@@ -5,11 +5,13 @@ import android.content.*
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
 import android.net.Uri
 import android.os.*
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import androidx.exifinterface.media.ExifInterface
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import java.io.File
@@ -107,10 +109,20 @@ internal fun readGeneratorPhoto(context: Context, uri: Uri): Bitmap {
     val bitmap = resolver.openInputStream(uri)?.use {
         BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample })
     } ?: error("No se pudo leer la foto")
-    val ratio = 2048.0 / maxOf(bitmap.width, bitmap.height)
-    if (ratio >= 1) return bitmap
-    return Bitmap.createScaledBitmap(bitmap, (bitmap.width * ratio).toInt().coerceAtLeast(1),
-        (bitmap.height * ratio).toInt().coerceAtLeast(1), true).also { if (it !== bitmap) bitmap.recycle() }
+    // Camera photos keep the sensor orientation and say how to turn them in EXIF.
+    val exif = runCatching { resolver.openInputStream(uri)?.use { ExifInterface(it) } }.getOrNull()
+    val ratio = minOf(1.0, 2048.0 / maxOf(bitmap.width, bitmap.height)).toFloat()
+    val turned = exif != null && (exif.isFlipped || exif.rotationDegrees != 0)
+    if (ratio >= 1f && !turned) return bitmap
+    val matrix = Matrix().apply {
+        postScale(ratio, ratio)
+        if (exif != null) {
+            if (exif.isFlipped) postScale(-1f, 1f)
+            postRotate(exif.rotationDegrees.toFloat())
+        }
+    }
+    return Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+        .also { if (it !== bitmap) bitmap.recycle() }
 }
 
 class GeneratorService : Service() {
@@ -150,10 +162,18 @@ class GeneratorService : Service() {
                 withContext(Dispatchers.IO) {
                     fun checkCancelled() { if (store.cancelled.get()) throw CancellationException("Operación cancelada") }
                     when (task) {
-                        is GeneratorJob.Fetch -> PhoneGenerator.download(this@GeneratorService, task.pack, task.wifiOnly,
-                            { store.cancelled.get() }) { done, total ->
-                            store.state.value = store.state.value.copy(done = done, total = total)
-                            manager.notify(22, notification("Descargando modelos", if (total > 0) done.toFloat()/total else 0f))
+                        is GeneratorJob.Fetch -> {
+                            var shown = -1
+                            PhoneGenerator.download(this@GeneratorService, task.pack, task.wifiOnly,
+                                { store.cancelled.get() }) { done, total ->
+                                store.state.value = store.state.value.copy(done = done, total = total)
+                                // The system drops notification updates that come faster than a few per second.
+                                val percent = if (total > 0) (done * 100 / total).toInt() else 0
+                                if (percent != shown) {
+                                    shown = percent
+                                    manager.notify(22, notification("Descargando modelos", percent / 100f))
+                                }
+                            }
                         }
                         GeneratorJob.Remove -> { PhoneGenerator.remove(this@GeneratorService); unavailable = false }
                         is GeneratorJob.Make -> {

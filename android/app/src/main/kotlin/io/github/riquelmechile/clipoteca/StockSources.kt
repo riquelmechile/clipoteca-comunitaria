@@ -438,8 +438,18 @@ internal class ClipPool(private val context: Context, settings: EngineSettings,
                 } else if (file.hosts.isNotEmpty()) {
                     scopedDownload(file, local, deadline)
                 } else {
+                    // A slow server used to hold the whole render here: the scene deadline was only
+                    // checked before the download started, never while it ran.
+                    val began = now()
+                    val budget = deadline + DownloadPace.GRACE_MS - began
                     request(file.url) { input ->
-                        local.outputStream().use { copyBounded(input, it, StockClips.MAX_BYTES) }
+                        local.outputStream().use { output ->
+                            copyBounded(input, output, StockClips.MAX_BYTES) { done ->
+                                if (DownloadPace.hopeless(file.bytes, done, now() - began, budget)) {
+                                    throw StockError("una descarga iba demasiado lenta y se saltó")
+                                }
+                            }
+                        }
                     }
                 }
                 require(durationMs(local) >= if (file.hls) minOf(size, 38_000L) else size)
