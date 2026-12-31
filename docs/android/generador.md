@@ -13,7 +13,10 @@ Medido en un Galaxy Z Fold7 con la app de prueba del motor (31-dic-2026): una im
 - Imagen: 1024 × 640, horizontal.
 - Video: 1024 × 640 a 24 cuadros por segundo. Cada generación da 49 cuadros, unos dos segundos.
   Para clips más largos se encadenan generaciones: cada una parte del último cuadro de la
-  anterior y suma 48 cuadros. Un clip de 7 s son cuatro generaciones.
+  anterior y suma 48 cuadros. Un clip de 6 s son tres generaciones (145 cuadros) y uno de
+  7 s, cuatro. Para una escena se pide su duración más 0,03 s, menos de un cuadro: el render
+  rechaza un clip más corto que su escena, y el margen anterior de dos décimas hacía una
+  generación de más en las escenas de 6 s.
 - Foto a video: en vez de crear el primer cuadro desde el texto, anima una imagen dada.
 
 El tamaño es fijo porque los modelos se compilaron así. En un video vertical solo cabe la
@@ -73,11 +76,53 @@ y antes de renderizar.
 
 La pestaña Generar aparece en dispositivos compatibles. Motores muestra los paquetes y exige aceptar las condiciones antes de descargarlos. Un servicio en primer plano mantiene el trabajo al cambiar de pestaña o plegar el teléfono, con progreso y cancelación. El texto puede traducirse con el motor de guion configurado y editarse; si no está disponible se conserva el original. La hoja de escena propone términos en inglés o el título traducido y permite usar el resultado como medio propio mediante FileProvider. Se guarda texto y semilla en el borrador y créditos del render; Publicar advierte que debe declararse la generación por IA. Los archivos privados no usados por el borrador se eliminan al abrir la app tras siete días. No se modifica el motor ni se añade una dependencia.
 
+## Luz al encadenar generaciones
+
+El modelo oscurece un poco cada generación: hunde las sombras y deja las luces altas donde
+estaban. Como la siguiente parte del último cuadro, el efecto se acumula. Medido en un clip
+de tres generaciones hecho en un Galaxy Z Fold7 (31-dic-2026): la luz media bajó de 82 a 70,
+46 y 33 (sobre 255) al final de cada parte, y los píxeles casi negros pasaron de 9 % a 59 %.
+Las uniones no se notan: el cambio entre un cuadro y el siguiente es el mismo en una unión
+que dentro de una parte.
+
+`ToneHold` (en `core`) lo corrige. Toma la luz media del primer cuadro como referencia y a
+cada cuadro siguiente le aplica una curva de potencia, `255 · (v / 255) ^ e`, con el
+exponente que devuelve esa luz media. Una curva de potencia deshace ese tipo de
+oscurecimiento sin volver gris el negro; un desplazamiento o una ganancia no calzan con lo
+medido. El exponente sigue a los cuadros de a un quinto por cuadro, para que la luz no
+parpadee, y se limita entre 0,5 y 1,6.
+
+Lo que se entrega a la generación siguiente es el cuadro ya corregido, así que cada parte
+empieza con la luz de referencia y solo hay que deshacer lo que esa parte oscurece (un
+exponente cercano a 0,85 en lo medido), no la suma de todas. El detalle técnico de cada
+generación anota el exponente con que termina cada parte (`tone hold`).
+
+Aplicada después sobre el clip medido, que ya traía el oscurecimiento acumulado, la curva
+deja la luz media en 80, 78 y 61 en vez de 70, 46 y 33; en la tercera parte topa el límite.
+Con la entrega del cuadro corregido ese tope no debería alcanzarse, pero eso falta verlo en
+un teléfono.
+
+La corrección no cambia lo que el modelo dibuja: entre una parte y otra la persona o el
+encuadre pueden cambiar. Y como mantiene la luz media, también atenúa un cambio de luz que
+el modelo haya dibujado a propósito, como un atardecer; en clips de pocos segundos de una
+sola toma pesa más no terminar a oscuras.
+
+## Medido dentro de Clipoteca
+
+En un Galaxy Z Fold7, 31-dic-2026, con los modelos ya descargados:
+
+| Clip | Generaciones | Primer cuadro | Cada generación | Total | Estado térmico |
+|---|---|---|---|---|---|
+| 6 s desde una escena (con el margen antiguo) | 4 | 4,9 s | 23,8 a 29,1 s | 109,7 s | 0 → 2 |
+| 6 s desde la pestaña Generar | 3 | 4,7 s | 23,4 a 23,7 s | 73,3 s | 2 → 2 |
+
+El archivo del segundo: 145 cuadros, 6,04 s, 1024 × 640, H.264 a 2,4 Mbit/s. La estimación
+que muestra la app usa 26 s por generación.
+
 ## Sin comprobar todavía
 
-Dentro de Clipoteca no se ha generado nada en un teléfono: lo medido es con la app de
-prueba del motor. Falta ver en el Fold7 la descarga desde la app, la carga de modelos, la
-continuidad al encadenar generaciones y la temperatura en tandas largas.
+La corrección de luz con el cuadro corregido como partida, los clips de 8 s y la
+temperatura en tandas largas.
 
 La app de prueba llevaba además `libQnnHtpPrepare.so` (79 MB) y
 `libQnnHtpNetRunExtensions.so`. Clipoteca no las incluye: la primera prepara modelos en el

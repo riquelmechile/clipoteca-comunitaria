@@ -7,6 +7,7 @@ import kotlin.coroutines.cancellation.CancellationException
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class ChainedScriptTest {
@@ -170,6 +171,26 @@ class ChainedScriptTest {
         // With more terms than fit, the plain ones still come third and fourth.
         assertEquals(listOf("kids soccer", "stadium soccer", "kids", "stadium"),
             SearchTerms.anchorTerms(listOf("kids", "stadium", "crowd", "ball"), "soccer", "en"))
+    }
+
+    @Test fun outlineLeavesOutIdeasThatSayTheSameAgain() {
+        // What a small model answered for «the soccer latinoamerica» on the test phone.
+        val given = listOf(
+            "Pasión del fútbol latinoamericano", "Pasión de los aficionados", "Grandes partidos emocionantes",
+            "Estrellas del deporte", "Pasión cultural intensa", "Momentos inolvidables juntos",
+            "Ritmos vibrantes del juego", "Fútbol una pasión", "Entrenos intensos en estadio",
+        )
+        val kept = given.fold(emptyList<String>()) { list, idea ->
+            if (ChainedScript.repeats(idea, list, "the soccer latinoamerica")) list else list + idea
+        }
+        assertEquals(listOf(
+            "Pasión del fútbol latinoamericano", "Grandes partidos emocionantes", "Estrellas del deporte",
+            "Momentos inolvidables juntos", "Ritmos vibrantes del juego", "Entrenos intensos en estadio",
+        ), kept)
+        // Ideas that open with the topic itself are different ideas.
+        assertFalse(ChainedScript.repeats("El café como bebida social", listOf("El café en la vida diaria"), "el café"))
+        assertFalse(ChainedScript.repeats("Reglas del fútbol", listOf("Historia del fútbol"), "deportes"))
+        assertTrue(ChainedScript.repeats("Pasiones del estadio", listOf("Pasión de los aficionados"), "fútbol"))
     }
 
     @Test fun invalidOrMissingAnchorLeavesTermsAlone() {

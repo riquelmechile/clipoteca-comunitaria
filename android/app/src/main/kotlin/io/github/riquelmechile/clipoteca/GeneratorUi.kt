@@ -27,7 +27,8 @@ import java.util.Locale
 
 private fun gb(bytes: Long) = String.format(Locale.forLanguageTag("es-CL"), "%.1f GB", bytes / 1073741824.0)
 private fun estimate(seconds: Double): String {
-    val time = PhoneGenerator.parts(seconds) * 21
+    // Measured inside the app on a Snapdragon 8 Elite: 24 to 29 s a part, slower as the phone warms up.
+    val time = PhoneGenerator.parts(seconds) * 26
     return if (time < 60) "cerca de " + time + " s" else
         "cerca de " + time / 60 + " min " + time % 60 + " s"
 }
@@ -299,7 +300,10 @@ internal fun SceneGenerator(scene: SceneResult, movie: Uri, enabled: Boolean, go
     var warning by rememberSaveable(scene.id) { mutableStateOf("") }
     var translating by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    val duration = scene.durationMs / 1000.0 + 0.2
+    // The render refuses a clip shorter than its scene, so a little is added, but less than a frame:
+    // a clip is written in parts of two seconds, and the 0.2 s there used to be asked for a fourth
+    // part (8 s) for a scene of 6 s that three parts (6.04 s) cover.
+    val duration = scene.durationMs / 1000.0 + 0.03
     DisposableEffect(scene.id) { onDispose { GeneratorStore.releaseLater(immediate = true) } }
     fun choose(asVideo: Boolean) {
         if (if (asVideo) !video else !image) { goToModels(); return }

@@ -72,6 +72,7 @@ object ChainedScript {
 ## Reglas
 - Exactamente {n} líneas, una idea por línea.
 - Cada idea tiene de 3 a 6 palabras.
+- Cada idea trata un aspecto distinto: no empieces dos ideas con la misma palabra.
 - Sin numeración, sin guiones y sin punto final.
 
 ## Ejemplo
@@ -198,6 +199,38 @@ Resume el tema en una frase de hasta 25 palabras. Conserva nombres propios y fec
         words(cleanLines(raw).joinToString(" ")).take(30).joinToString(" ")
 
     private fun normalize(value: String) = value.trim().trimEnd('.', '!', '?').lowercase()
+
+    /** The words that carry what an idea is about, folded and without plural endings. */
+    private fun contentWords(text: String): List<String> = Regex("[\\p{L}\\p{M}]+")
+        .findAll(SearchTerms.normalize(text)).map { it.value }
+        .filter { it.length > 2 && it !in stopWords }
+        .map { word ->
+            when {
+                word.length > 4 && word.endsWith("es") -> word.dropLast(2)
+                word.length > 3 && word.endsWith("s") -> word.dropLast(1)
+                else -> word
+            }
+        }.toList()
+
+    /**
+     * Whether [idea] says again what one of [earlier] already covers: it opens with the same word, or
+     * at least two thirds of the words of the shorter one are shared. A small model asked for nine
+     * ideas opens several of them with the same noun. Words of the [topic] do not count, because
+     * distinct ideas about a topic are bound to name it.
+     */
+    fun repeats(idea: String, earlier: List<String>, topic: String): Boolean {
+        val named = contentWords(topic).toSet()
+        val words = contentWords(idea).filterNot { it in named }
+        if (words.isEmpty()) return false
+        return earlier.any { other ->
+            val seen = contentWords(other).filterNot { it in named }
+            if (seen.isEmpty()) return@any false
+            if (words.first() == seen.first()) return@any true
+            val shared = words.toSet().intersect(seen.toSet()).size
+            val smaller = minOf(words.toSet().size, seen.toSet().size)
+            smaller >= 2 && shared * 3 >= smaller * 2
+        }
+    }
     private fun fill(template: String, vararg data: Pair<String, String>): String {
         val values = data.toMap()
         // Android's regex engine rejects an unescaped closing brace that the desktop JVM accepts.
@@ -304,7 +337,8 @@ Resume el tema en una frase de hasta 25 palabras. Conserva nombres propios y fec
             repeat(groups) { group ->
                 next("temario " + (group + 1))
                 val goal = minOf(target, (group + 1) * 8)
-                for (attempt in 1..2) {
+                // A third attempt, because ideas that repeat an earlier one are now left out.
+                for (attempt in 1..3) {
                     val missing = minOf(8, goal - ideas.size)
                     if (missing <= 0) break
                     val first = ideas.isEmpty()
@@ -323,7 +357,10 @@ Resume el tema en una frase de hasta 25 palabras. Conserva nombres propios y fec
                         val valid = cleanLines(raw).map { it.trimEnd('.') }
                             .filter { words(it).size in 2..8 && it.length <= 60 && normalize(it) !in examples }
                             .distinctBy { normalize(it) }
-                            .filter { line -> ideas.none { normalize(it) == normalize(line) } }.take(missing)
+                            .filter { line -> ideas.none { normalize(it) == normalize(line) } }
+                            .fold(emptyList<String>()) { kept, line ->
+                                if (repeats(line, ideas + kept, topic)) kept else kept + line
+                            }.take(missing)
                         valid to if (valid.size == missing) "aceptada"
                         else "rechazada parcialmente: " + valid.size + " de $missing ideas"
                     }

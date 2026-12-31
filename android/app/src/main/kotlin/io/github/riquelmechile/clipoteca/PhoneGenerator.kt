@@ -10,6 +10,7 @@ import com.neodragon.demo.NdFiles
 import com.neodragon.demo.QnnRunner
 import com.neodragon.demo.Video
 import com.neodragon.demo.VideoWriter
+import io.github.riquelmechile.clipoteca.core.ToneHold
 import java.io.File
 import java.io.IOException
 import java.io.RandomAccessFile
@@ -368,6 +369,8 @@ internal object PhoneGenerator {
             throw Unavailable("No se pudo abrir el codificador de video: " + reason(e), e)
         }
         var carried: Bitmap? = null
+        val hold = ToneHold()
+        val buffer = IntArray(WIDTH * HEIGHT)
         try {
             for (part in 0 until parts) {
                 if (cancelled()) throw CancellationException("Generación detenida")
@@ -381,11 +384,23 @@ internal object PhoneGenerator {
                 }
                 val frames = result.frames
                 check(frames.isNotEmpty()) { "la generación no entregó cuadros" }
-                // The first frame of a chained part repeats the last frame of the part before it.
-                for (index in (if (part == 0) 0 else 1) until frames.size) writer.add(frames[index])
+                // Each part comes out darker towards its end and the next one starts from its last frame:
+                // every frame is brought back to the brightness of the first one, and what is handed
+                // over is the corrected frame.
+                hold.startPart()
+                var last: Bitmap? = null
+                var exponent = 1.0
+                for (index in frames.indices) {
+                    val frame = frames[index]
+                    val shown = retoned(frame, hold, buffer) { exponent = it }
+                    if (shown !== frame) frame.recycle()
+                    // The first frame of a chained part repeats the last frame of the part before it.
+                    if (part == 0 || index > 0) writer.add(shown)
+                    if (index == frames.lastIndex) last = shown else shown.recycle()
+                }
+                log("tone hold: part ${part + 1} ends at exponent " + String.format(java.util.Locale.ROOT, "%.2f", exponent))
                 carried?.recycle()
-                carried = frames.last()
-                for (index in 0 until frames.size - 1) frames[index].recycle()
+                carried = last
             }
             val written = writer.frames
             writer.close()
@@ -400,6 +415,35 @@ internal object PhoneGenerator {
         } finally {
             carried?.recycle()
         }
+    }
+
+    /**
+     * [frame] at the brightness [hold] keeps, or [frame] itself when there is nothing to change.
+     * [buffer] is scratch space; [used] receives the exponent applied.
+     */
+    private fun retoned(frame: Bitmap, hold: ToneHold, buffer: IntArray, used: (Double) -> Unit): Bitmap {
+        val width = frame.width
+        val height = frame.height
+        val pixels = if (buffer.size == width * height) buffer else IntArray(width * height)
+        frame.getPixels(pixels, 0, width, 0, 0, width, height)
+        val histogram = IntArray(256)
+        // Every seventh pixel is plenty for a mean, and seven does not divide the width into columns.
+        var sample = 0
+        while (sample < pixels.size) {
+            val p = pixels[sample]
+            histogram[(299 * (p shr 16 and 255) + 587 * (p shr 8 and 255) + 114 * (p and 255) + 500) / 1000]++
+            sample += 7
+        }
+        val exponent = hold.next(histogram)
+        used(exponent)
+        if (kotlin.math.abs(exponent - 1.0) < 0.01) return frame
+        val table = ToneHold.table(exponent)
+        for (i in pixels.indices) {
+            val p = pixels[i]
+            pixels[i] = (p and -0x1000000) or (table[p shr 16 and 255] shl 16) or
+                (table[p shr 8 and 255] shl 8) or table[p and 255]
+        }
+        return Bitmap.createBitmap(pixels, width, height, Bitmap.Config.ARGB_8888)
     }
 
     private fun releaseQuietly() {
