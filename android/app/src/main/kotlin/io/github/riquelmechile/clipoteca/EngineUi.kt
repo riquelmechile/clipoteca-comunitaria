@@ -102,7 +102,7 @@ internal fun EnginesPanel(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        ScreenTitle("Motores")
+        ScreenTitle("Ajustes")
         Text("Cada motor usa tu propia cuenta. Las claves quedan cifradas en este teléfono.", color = Bruma)
         Text("Guion con IA", style = MaterialTheme.typography.titleLarge)
         SettingsRow("Gemini Nano", when {
@@ -388,10 +388,13 @@ internal fun GenerateDialog(
     aspect: String,
     replacing: Boolean,
     dismiss: () -> Unit,
-    accept: (Script, ScriptEngine, Map<String, Map<String, List<String>>>) -> Unit,
+    topic: String = "",
+    duration: String? = null,
+    autoStart: Boolean = false,
+    accept: (Script, ScriptEngine, Map<String, Map<String, List<String>>>, Boolean) -> Unit,
 ) {
-    var topic by rememberSaveable { mutableStateOf("") }
-    var duration by rememberSaveable { mutableStateOf("30 s") }
+    var topic by rememberSaveable { mutableStateOf(topic.take(1000)) }
+    var duration by rememberSaveable { mutableStateOf(duration ?: "30 s") }
     var format by rememberSaveable { mutableStateOf(aspect) }
     var engine by rememberSaveable { mutableStateOf(settings.scriptDefault()) }
     var nanoStatus by remember { mutableStateOf<NanoStatus?>(null) }
@@ -426,6 +429,83 @@ internal fun GenerateDialog(
     fun cancel() {
         job?.cancel()
         dismiss()
+    }
+    val canGenerate = !running && topic.isNotBlank() && engine != ScriptEngine.MANUAL &&
+        (!short || nanoStatus?.state == FeatureStatus.AVAILABLE)
+    fun startGeneration() {
+        if (!canGenerate) return
+        if (short && duration !in nanoDurations) duration = "5 min"
+            generating = true
+            message = ""
+            details = false
+            diagnosticText = ""
+            step = 0
+            steps = 0
+            job = scope.launch {
+                val motor = if (short) NanoEngine else CloudScript(engine, settings)
+                val seconds = if (duration == "30 s") 30 else duration.substringBefore(" ").toInt() * 60
+                val diagnostic = ChainDiagnostic()
+                fun refreshDiagnostic() {
+                    diagnosticText = buildString {
+                        appendLine("Modelo: " + (nanoStatus?.model ?: "desconocido"))
+                        appendLine("Teléfono: " + Build.MANUFACTURER + " " + Build.MODEL)
+                        appendLine("Android: " + Build.VERSION.RELEASE)
+                        appendLine("Clipoteca: " + BuildConfig.VERSION_NAME + " (" + BuildConfig.VERSION_CODE + ")")
+                        appendLine("Tema: " + topic.replace(Regex("\\s+"), " ").take(80))
+                        appendLine("Segundos pedidos: $seconds")
+                        appendLine("Escenas pedidas: " + GenerativeScript.count(seconds))
+                        appendLine("Escenas logradas: " + diagnostic.achieved)
+                        appendLine("Llamadas: " + diagnostic.calls + " | Tiempo: " + diagnostic.elapsedMs + " ms")
+                        appendLine("Ancla del tema: " + diagnostic.anchor.entries.joinToString(" · ") { "${it.key}: ${it.value}" }.ifBlank { "sin ancla" })
+                        diagnostic.warning?.let { appendLine(it) }
+                        diagnostic.entries.forEach { appendLine(it.toString()) }
+                    }
+                }
+                try {
+                    if (short) {
+                        message = "Preparando Gemini Nano"
+                        NanoEngine.warmup()
+                    }
+                    val script = GenerativeScript.create(motor, topic, seconds, format, diagnostic,
+                        { current, total, label ->
+                            step = current
+                            steps = total
+                            message = "Paso $current de $total: $label"
+                        }) { from, to, total ->
+                        message = "Escenas $from a $to de $total"
+                    }
+                    if (short) refreshDiagnostic()
+                    val warning = diagnostic.warning
+                    accept(script, engine, diagnostic.searchTerms.toMap(), warning == null)
+                    if (warning != null) {
+                        partial = true
+                        message = warning
+                    } else {
+                        // Keep the local diagnostic available after a successful run.
+                        if (short) {
+                            partial = true
+                            message = "Guion creado"
+                        } else dismiss()
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: IllegalArgumentException) {
+                    message = e.message ?: "No se pudo generar el guion"
+                } catch (e: Exception) {
+                    message = e.message ?: "No se pudo generar el guion"
+                } finally {
+                    if (short) refreshDiagnostic()
+                    generating = false
+                    job = null
+                }
+            }
+    }
+    var autoAttempted by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(nanoStatus, autoStart) {
+        if (autoStart && !autoAttempted && nanoStatus != null) {
+            autoAttempted = true
+            if (canGenerate) startGeneration()
+        }
     }
     ClipSheet("Crear con IA", { cancel() }) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -492,72 +572,6 @@ internal fun GenerateDialog(
         }
         if (partial) {
             Button(onClick = dismiss) { Text("Listo") }
-        } else Button(enabled = !running && topic.isNotBlank() && engine != ScriptEngine.MANUAL &&
-                (!short || nanoStatus?.state == FeatureStatus.AVAILABLE), onClick = {
-            generating = true
-            message = ""
-            details = false
-            diagnosticText = ""
-            step = 0
-            steps = 0
-            job = scope.launch {
-                val motor = if (short) NanoEngine else CloudScript(engine, settings)
-                val seconds = if (duration == "30 s") 30 else duration.substringBefore(" ").toInt() * 60
-                val diagnostic = ChainDiagnostic()
-                fun refreshDiagnostic() {
-                    diagnosticText = buildString {
-                        appendLine("Modelo: " + (nanoStatus?.model ?: "desconocido"))
-                        appendLine("Teléfono: " + Build.MANUFACTURER + " " + Build.MODEL)
-                        appendLine("Android: " + Build.VERSION.RELEASE)
-                        appendLine("Clipoteca: " + BuildConfig.VERSION_NAME + " (" + BuildConfig.VERSION_CODE + ")")
-                        appendLine("Tema: " + topic.replace(Regex("\\s+"), " ").take(80))
-                        appendLine("Segundos pedidos: $seconds")
-                        appendLine("Escenas pedidas: " + GenerativeScript.count(seconds))
-                        appendLine("Escenas logradas: " + diagnostic.achieved)
-                        appendLine("Llamadas: " + diagnostic.calls + " | Tiempo: " + diagnostic.elapsedMs + " ms")
-                        appendLine("Ancla del tema: " + diagnostic.anchor.entries.joinToString(" · ") { "${it.key}: ${it.value}" }.ifBlank { "sin ancla" })
-                        diagnostic.warning?.let { appendLine(it) }
-                        diagnostic.entries.forEach { appendLine(it.toString()) }
-                    }
-                }
-                try {
-                    if (short) {
-                        message = "Preparando Gemini Nano"
-                        NanoEngine.warmup()
-                    }
-                    val script = GenerativeScript.create(motor, topic, seconds, format, diagnostic,
-                        { current, total, label ->
-                            step = current
-                            steps = total
-                            message = "Paso $current de $total: $label"
-                        }) { from, to, total ->
-                        message = "Escenas $from a $to de $total"
-                    }
-                    if (short) refreshDiagnostic()
-                    accept(script, engine, diagnostic.searchTerms.toMap())
-                    val warning = diagnostic.warning
-                    if (warning != null) {
-                        partial = true
-                        message = warning
-                    } else {
-                        // Keep the local diagnostic available after a successful run.
-                        if (short) {
-                            partial = true
-                            message = "Guion creado"
-                        } else dismiss()
-                    }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: IllegalArgumentException) {
-                    message = e.message ?: "No se pudo generar el guion"
-                } catch (e: Exception) {
-                    message = e.message ?: "No se pudo generar el guion"
-                } finally {
-                    if (short) refreshDiagnostic()
-                    generating = false
-                    job = null
-                }
-            }
-        }) { Text(if (replacing) "Crear y reemplazar" else "Crear") }
+        } else Button(enabled = canGenerate, onClick = { startGeneration() }) { Text(if (replacing) "Crear y reemplazar" else "Crear") }
     }
 }

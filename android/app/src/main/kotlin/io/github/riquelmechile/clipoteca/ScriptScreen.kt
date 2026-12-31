@@ -22,6 +22,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.font.FontWeight
 import io.github.riquelmechile.clipoteca.core.*
 import kotlinx.serialization.json.*
 import java.util.Locale
@@ -36,8 +38,10 @@ internal fun ScriptScreen(
     inputs: List<Input>, settings: DraftSettings, voiceEngine: VoiceEngine, estimated: List<Double>,
     available: Double, enabled: Boolean, wide: Boolean, engines: EngineSettings, draft: Request,
     saveInputs: (List<Input>) -> Unit, saveSettings: (DraftSettings) -> Unit,
-    changeVoice: (VoiceEngine) -> Unit, generate: () -> Unit, paste: () -> Unit,
+    changeVoice: (VoiceEngine) -> Unit, paste: () -> Unit,
     render: (Request) -> Unit, notice: (String) -> Unit,
+    editor: Boolean, changeEditor: (Boolean) -> Unit, topic: String, changeTopic: (String) -> Unit,
+    duration: String, changeDuration: (String) -> Unit, generate: (Boolean, Boolean) -> Unit, openSettings: () -> Unit,
 ) {
     val context = LocalContext.current
     var more by rememberSaveable { mutableStateOf(false) }
@@ -75,19 +79,11 @@ internal fun ScriptScreen(
                     )
                 }
             }
-            OutlinedButton(onClick = generate, enabled = enabled, border = BorderStroke(1.dp, Menta),
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = Menta)) { Text("Crear con IA") }
-            Text(
-                when (motor) {
-                    ScriptEngine.MANUAL -> "Configura un motor en Motores"
-                    ScriptEngine.NANO -> "Con Gemini Nano, dentro de este teléfono"
-                    else -> "Con " + motor.label
-                }, color = Bruma, style = MaterialTheme.typography.bodyMedium,
-            )
+
         }
     }
     val add: @Composable () -> Unit = {
-        TextButton(enabled = enabled && inputs.size < AppVideo.MAX_SCENES, onClick = {
+        TextButton(modifier = Modifier.padding(start = 98.dp), enabled = enabled && inputs.size < AppVideo.MAX_SCENES, onClick = {
             saveInputs(inputs + RenderStore.newInput())
         }) {
             ClipIcon("Agregar")
@@ -99,14 +95,18 @@ internal fun ScriptScreen(
         LazyColumn(verticalArrangement = Arrangement.spacedBy(0.dp)) {
             item { Text("Escenas", style = MaterialTheme.typography.titleLarge) }
             itemsIndexed(inputs, key = { _, input -> input.scene.id }) { i, input ->
-                SceneLine(input, settings.aspect, estimated.take(i).sum()) { editing = input.scene.id }
+                SceneLine(input, settings.aspect, estimated.take(i).sum(), i == 0, i == inputs.lastIndex) { editing = input.scene.id }
             }
             item { add() }
         }
     }
-    Column(Modifier.fillMaxSize()) {
+    if (!editor) {
+        CreateStart(settings, motor, inputs.size, total, enabled, topic, changeTopic, duration, changeDuration,
+            saveSettings, { more = true }, { changeEditor(true) }, generate, openSettings)
+    } else Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.weight(1f)) { ScreenTitle("Guion") }
+            IconButton(onClick = { changeEditor(false) }) { ClipIcon("Atrás", "Volver al inicio") }
+            Box(Modifier.weight(1f)) { ScreenTitle("Tu guion") }
             IconButton(onClick = { more = true }) { ClipIcon("Más", "Más opciones del guion") }
         }
         if (wide) {
@@ -115,11 +115,11 @@ internal fun ScriptScreen(
                 Box(Modifier.weight(1f)) { sceneList() }
             }
         } else {
-            LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(0.dp)) {
                 item { settingsContent() }
                 item { Text("Escenas", style = MaterialTheme.typography.titleLarge) }
                 itemsIndexed(inputs, key = { _, input -> input.scene.id }) { i, input ->
-                    SceneLine(input, settings.aspect, estimated.take(i).sum()) { editing = input.scene.id }
+                    SceneLine(input, settings.aspect, estimated.take(i).sum(), i == 0, i == inputs.lastIndex) { editing = input.scene.id }
                 }
                 item { add() }
             }
@@ -129,28 +129,24 @@ internal fun ScriptScreen(
         }
         if (total > AppVideo.MAX_SECONDS) Text("Supera 30 minutos. Acorta el guion.", color = Coral)
         if (total > available) Text("Falta espacio libre para esta duración.", color = Coral)
-        Surface(color = Tinta) {
+        Surface(color = TintaAlta) {
             Row(
                 Modifier.fillMaxWidth().padding(vertical = 12.dp, horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Column(Modifier.weight(1f)) {
-                    Text(clockTime(total), style = MaterialTheme.typography.headlineLarge)
+                    Text(clockTime(total), style = Cifra.copy(fontSize = 34.sp, lineHeight = 38.sp))
                     Text("${inputs.size} escenas", color = Bruma)
                 }
-                Button(enabled = enabled && total <= AppVideo.MAX_SECONDS, onClick = {
+                PrimaryAction("Crear video", enabled && total <= AppVideo.MAX_SECONDS, onClick = {
                     try {
-                        draft.script()
-                        require(inputs.all {
-                            if (it.source == Source.BIBLIOTECA) it.search.isNotBlank()
-                            else mediaReadable(context, it.uri)
-                        }) { "Completa las fuentes; vuelve a seleccionar los medios sin permiso" }
+                        validateCreateRequest(context, draft, inputs)
                         render(draft)
                     } catch (e: Exception) {
                         notice(e.message ?: "No se pudo iniciar")
                     }
-                }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Crear video") }
+                })
             }
         }
     }
@@ -233,7 +229,7 @@ internal fun ScriptScreen(
 }
 
 @Composable
-private fun SceneLine(input: Input, aspect: String, start: Double, edit: () -> Unit) {
+private fun SceneLine(input: Input, aspect: String, start: Double, first: Boolean, last: Boolean, edit: () -> Unit) {
     val context = LocalContext.current
     val thumbnail by produceState<Bitmap?>(null, input.uri) {
         value = withContext(Dispatchers.IO) {
@@ -245,26 +241,33 @@ private fun SceneLine(input: Input, aspect: String, start: Double, edit: () -> U
     val own = input.source != Source.BIBLIOTECA
     val color = if (own) Ambar else Menta
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(onClick = edit).padding(vertical = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
+        Modifier.fillMaxWidth().height(IntrinsicSize.Min).heightIn(min = 56.dp).clickable(onClick = edit),
+        horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.width(2.dp).height(96.dp).background(Marco))
-        Text(clockTime(start), Modifier.width(36.dp), color = Bruma, style = MaterialTheme.typography.bodySmall)
-        val shape = RoundedCornerShape(6.dp)
-        Box(
-            Modifier.size(
-                when (aspect) { "9:16" -> 54.dp; "16:9" -> 96.dp; else -> 64.dp },
-                when (aspect) { "9:16" -> 96.dp; "16:9" -> 54.dp; else -> 64.dp },
-            ).clip(shape).background(Tinta).border(1.dp, if (own) Ambar else Marco, shape),
-            contentAlignment = Alignment.Center,
-        ) {
-            thumbnail?.let {
-                Image(it.asImageBitmap(), "Medio propio", Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-            } ?: ClipIcon("Reproducir", color = color)
+        val top = if (first) 10.dp else 0.dp
+        val bottom = if (last) 10.dp else 0.dp
+        val bandShape = RoundedCornerShape(topStart = top, topEnd = top, bottomStart = bottom, bottomEnd = bottom)
+        Box(Modifier.width(84.dp).fillMaxHeight().clip(bandShape).background(Pelicula)) {
+            FilmHoles(Modifier.padding(start = 6.dp).width(5.dp).fillMaxHeight())
+            val shape = RoundedCornerShape(6.dp)
+            Box(
+                Modifier.align(Alignment.CenterStart).padding(start = 20.dp, top = 6.dp, bottom = 6.dp).size(
+                    if (aspect == "1:1") 64.dp else 54.dp,
+                    when (aspect) { "9:16" -> 96.dp; "16:9" -> 30.dp; else -> 64.dp },
+                ).clip(shape).background(Tinta).border(1.dp, if (own) Ambar else Marco, shape),
+                contentAlignment = Alignment.Center,
+            ) {
+                thumbnail?.let {
+                    Image(it.asImageBitmap(), "Medio propio", Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                } ?: ClipIcon("Reproducir", color = color)
+            }
         }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(input.scene.title.ifBlank { "Sin título" }, style = MaterialTheme.typography.titleMedium)
-            Text(input.scene.say.ifBlank { "Sin narración" }, maxLines = 3, overflow = TextOverflow.Ellipsis)
+        Column(Modifier.weight(1f).padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(clockTime(start), color = Bruma, style = Cifra)
+                Text(input.scene.title.ifBlank { "Sin título" }, style = MaterialTheme.typography.titleMedium)
+            }
+            Text(input.scene.say.ifBlank { "Sin narración" }, color = Bruma, maxLines = 3, overflow = TextOverflow.Ellipsis)
             Text(
                 when (input.source) {
                     Source.BIBLIOTECA -> "Clip de la biblioteca"
@@ -344,6 +347,81 @@ private fun SceneEditor(
         } else {
             Choice("Movimiento", Motion.modes, input.motion, enabled) { update(input.copy(motion = it)) }
             Choice("Encuadre", listOf("cover", "contain"), input.framing, enabled) { update(input.copy(framing = it)) }
+        }
+    }
+}
+
+internal fun validateCreateRequest(context: Context, draft: Request, inputs: List<Input>) {
+    draft.script()
+    require(AppVideo.estimate(draft.rawScript()).sum() <= AppVideo.MAX_SECONDS) { "Supera 30 minutos. Acorta el guion." }
+    require(inputs.all {
+        if (it.source == Source.BIBLIOTECA) it.search.isNotBlank()
+        else mediaReadable(context, it.uri)
+    }) { "Completa las fuentes; vuelve a seleccionar los medios sin permiso" }
+}
+
+@Composable
+private fun CreateStart(
+    settings: DraftSettings, motor: ScriptEngine, count: Int, total: Double, enabled: Boolean,
+    topic: String, changeTopic: (String) -> Unit, duration: String, changeDuration: (String) -> Unit,
+    saveSettings: (DraftSettings) -> Unit, more: () -> Unit, edit: () -> Unit,
+    generate: (Boolean, Boolean) -> Unit, openSettings: () -> Unit,
+) {
+    val manual = motor == ScriptEngine.MANUAL
+    val durations = listOf("30 s", "1 min", "2 min", "3 min", "5 min") +
+        if (motor == ScriptEngine.NANO) emptyList() else listOf("10 min", "15 min", "30 min")
+    LaunchedEffect(motor, duration) { if (duration !in durations) changeDuration("5 min") }
+    val ready = enabled && topic.isNotBlank()
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        Column(Modifier.widthIn(max = 560.dp).fillMaxSize()) {
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    ClipMark(Modifier.size(32.dp))
+                    Text("clipoteca", Modifier.weight(1f), fontSize = 19.sp, fontWeight = FontWeight.ExtraBold)
+                    IconButton(onClick = more) { ClipIcon("Más", "Más opciones del guion") }
+                }
+                Text("¿De qué quieres tu video?", style = MaterialTheme.typography.displaySmall)
+                OutlinedTextField(topic, { changeTopic(it.take(1000)) }, modifier = Modifier.fillMaxWidth(),
+                    placeholder = { Text("Una idea, un tema o tu propio texto") }, minLines = 4, maxLines = 10,
+                    enabled = enabled, shape = RoundedCornerShape(20.dp),
+                    colors = OutlinedTextFieldDefaults.colors(focusedContainerColor = Tinta,
+                        unfocusedContainerColor = Tinta, focusedBorderColor = Marco, unfocusedBorderColor = Marco))
+                Text("Duración", style = MaterialTheme.typography.titleLarge)
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    durations.forEach { value -> ChoiceChip(value, duration == value, enabled) { changeDuration(value) } }
+                }
+                Text("Formato", style = MaterialTheme.typography.titleLarge)
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("Vertical" to "9:16", "Horizontal" to "16:9", "Cuadrado" to "1:1").forEach { (name, aspect) ->
+                        ChoiceChip(name, settings.aspect == aspect, enabled) { saveSettings(settings.copy(aspect = aspect)) }
+                    }
+                }
+                Column {
+                    Text(when (motor) {
+                        ScriptEngine.NANO -> "El guion se escribe en este teléfono, con Gemini Nano."
+                        ScriptEngine.MANUAL -> "Falta elegir quién escribe el guion."
+                        else -> "El guion se escribe con ${motor.label}."
+                    }, color = Bruma)
+                    TextButton(onClick = { generate(false, false) }, enabled = enabled) { Text("Cambiar", color = if (enabled) Menta else Bruma) }
+                }
+                if (count > 0) Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClick = edit),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Text("Tu guion · $count escenas · ${clockTime(total)}", Modifier.weight(1f))
+                    Text("Editar", color = Menta)
+                }
+                Text("Sin cuenta, sin créditos y sin marca de agua.", color = Bruma, style = MaterialTheme.typography.bodySmall)
+            }
+            Surface(color = TintaAlta) {
+                Column(Modifier.fillMaxWidth().padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    PrimaryAction(if (manual) "Elegir en Ajustes" else "Crear video", ready,
+                        onClick = { if (manual) openSettings() else generate(true, true) }, modifier = Modifier.fillMaxWidth())
+                    TextButton(enabled = ready, onClick = { if (manual) edit() else generate(true, false) },
+                        colors = ButtonDefaults.textButtonColors(contentColor = Menta)) {
+                        Text(if (manual) "Escribir el guion a mano" else "Ver el guion antes")
+                    }
+                }
+            }
         }
     }
 }
