@@ -121,7 +121,7 @@ internal fun ScenesPanel(
         OutlinedButton(enabled = enabled, onClick = {
             picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
         }) { Text(if (scene.replaceable) "Usar foto o video mío" else "Cambiar medio") }
-        SceneGenerator(scene, enabled, goToModels) { result ->
+        SceneGenerator(scene, movie, enabled, goToModels) { result ->
             selected = null
             generated(scene, result)
         }

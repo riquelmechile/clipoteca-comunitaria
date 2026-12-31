@@ -39,7 +39,7 @@ private suspend fun translatePrompt(settings: EngineSettings, text: String): Str
         val response = if (motor == ScriptEngine.NANO)
             NanoEngine.generate(instruction, text, GenerationOptions(128, 0.1f)).text
         else CloudScript(motor, settings).generate(instruction, text)
-        response.trim().lineSequence().firstOrNull()?.trim()?.takeIf { it.isNotBlank() }
+        response.trim().lineSequence().firstOrNull()?.trim()?.trim('"')?.takeIf { it.isNotBlank() }
     } catch (e: CancellationException) { throw e }
     catch (_: Exception) { null }
 }
@@ -171,6 +171,7 @@ private fun GeneratedPreview(result: GeneratedResult) {
         bitmap?.let { Image(it.asImageBitmap(), "Imagen generada", Modifier.fillMaxWidth().aspectRatio(1.6f)) }
     }
     Text("Generado por IA · " + result.request.prompt)
+    Text("Declara que se generó por IA al publicarlo.")
     var detail by rememberSaveable(result.file.path) { mutableStateOf(false) }
     TextButton(onClick = { detail = !detail }) { Text(if (detail) "Ocultar detalle técnico" else "Detalle técnico") }
     if (detail) {
@@ -285,7 +286,7 @@ internal fun GeneratorScreen(settings: EngineSettings, goToModels: () -> Unit) {
 }
 
 @Composable
-internal fun SceneGenerator(scene: SceneResult, enabled: Boolean, goToModels: () -> Unit,
+internal fun SceneGenerator(scene: SceneResult, movie: Uri, enabled: Boolean, goToModels: () -> Unit,
                             use: (GeneratedResult) -> Unit) {
     if (!PhoneGenerator.chipSupported()) return
     val context = LocalContext.current
@@ -303,7 +304,7 @@ internal fun SceneGenerator(scene: SceneResult, enabled: Boolean, goToModels: ()
     fun choose(asVideo: Boolean) {
         if (if (asVideo) !video else !image) { goToModels(); return }
         mode = if (asVideo) "Video" else "Imagen"
-        val terms = scene.terms["en"].orEmpty().take(3).joinToString(", ")
+        val terms = scene.terms["en"].orEmpty().filter { it.isNotBlank() }.take(3).joinToString(", ")
         text = terms.ifBlank { scene.title }
         warning = ""
         if (terms.isBlank()) scope.launch {
@@ -325,7 +326,7 @@ internal fun SceneGenerator(scene: SceneResult, enabled: Boolean, goToModels: ()
                 if (warning.isNotBlank()) Text(warning)
                 Text(if (selected == "Video") estimate(duration) else "Unos segundos")
             } }, confirmButton = { TextButton(enabled = enabled && !state.busy && !translating && text.isNotBlank(), onClick = {
-                GeneratorStore.start(context, GeneratorJob.Make(GenerationRequest(text, selected == "Video", duration, scene = scene.id)))
+                GeneratorStore.start(context, GeneratorJob.Make(GenerationRequest(text, selected == "Video", duration, scene = scene.id, sourceMovie = movie.toString())))
                 mode = null
             }) { Text("Generar") } }, dismissButton = { TextButton(onClick = { mode = null }) { Text("Cancelar") } })
     }

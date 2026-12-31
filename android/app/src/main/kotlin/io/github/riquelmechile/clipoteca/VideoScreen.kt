@@ -135,7 +135,7 @@ internal fun VideoScreen(
                             }
                         }, goToModels = goToModels, generated = { scene, result ->
                             val current = RenderStore.lastRequest
-                            if (current == null || current != last || current.inputs != RenderStore.inputs.value ||
+                            if (result.request.sourceMovie != movie.toString() || current == null || current != last || current.inputs != RenderStore.inputs.value ||
                                 current.settings != RenderStore.settings.value || !canRender) {
                                 notice("El guion cambió. Crea el video del borrador antes de cambiar un medio.")
                             } else {

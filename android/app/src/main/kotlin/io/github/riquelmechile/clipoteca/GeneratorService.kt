@@ -23,6 +23,7 @@ internal const val GENERATED_NOTICE = "Este video tiene escenas generadas por IA
 internal data class GenerationRequest(
     val prompt: String, val video: Boolean = false, val seconds: Double = 2.0,
     val seed: Long = 0, val first: Uri? = null, val scene: String? = null,
+    val sourceMovie: String? = null,
 )
 internal data class GeneratedResult(
     val request: GenerationRequest, val file: File, val elapsed: Double, val details: String,
@@ -48,6 +49,7 @@ internal object GeneratorStore {
     val state = MutableStateFlow(GeneratorState())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var releaseJob: Job? = null
+    private var releaseAfterWork = false
     val cancelled = AtomicBoolean(false)
     fun directory(context: Context) = File(context.filesDir, "generados")
     fun start(context: Context, job: GeneratorJob) {
@@ -59,6 +61,7 @@ internal object GeneratorStore {
         }
         if (job is GeneratorJob.Fetch && old.unavailable) return
         releaseJob?.cancel()
+        releaseAfterWork = false
         cancelled.set(false)
         state.value = old.copy(job = job, done = 0, total = 0, fraction = 0f, part = 1,
             started = SystemClock.elapsedRealtime(), error = null, retry = null)
@@ -70,9 +73,15 @@ internal object GeneratorStore {
     }
     fun cancel() { cancelled.set(true) }
     fun releaseLater(immediate: Boolean = false) {
+        if (immediate && state.value.generating) {
+            releaseAfterWork = true
+            return
+        }
+        val releaseNow = immediate || releaseAfterWork
+        releaseAfterWork = false
         releaseJob?.cancel()
         releaseJob = scope.launch {
-            if (!immediate) delay(60_000)
+            if (!releaseNow) delay(60_000)
             if (!state.value.generating) PhoneGenerator.release()
         }
     }
@@ -112,7 +121,7 @@ class GeneratorService : Service() {
         if (intent?.action == "cancel") { GeneratorStore.cancel(); return START_NOT_STICKY }
         if (worker?.isActive == true) return START_NOT_STICKY
         val task = GeneratorStore.state.value.job ?: run { stopSelf(); return START_NOT_STICKY }
-        val manager = getSystemService(NotificationManager::class.java)
+        val manager = requireNotNull(getSystemService(NotificationManager::class.java))
         manager.createNotificationChannel(NotificationChannel("generator", "Generación Clipoteca", NotificationManager.IMPORTANCE_LOW))
         val open = PendingIntent.getActivity(this, 22, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val cancel = PendingIntent.getService(this, 23, Intent(this, GeneratorService::class.java).setAction("cancel"), PendingIntent.FLAG_IMMUTABLE)
@@ -151,8 +160,8 @@ class GeneratorService : Service() {
                             val req = task.request
                             val logs = mutableListOf<String>()
                             val start = SystemClock.elapsedRealtime()
-                            val pm = getSystemService(PowerManager::class.java)
-                            val am = getSystemService(ActivityManager::class.java)
+                            val pm = requireNotNull(getSystemService(PowerManager::class.java))
+                            val am = requireNotNull(getSystemService(ActivityManager::class.java))
                             fun thermal() = if (Build.VERSION.SDK_INT >= 29) pm.currentThermalStatus.toString() else "N/D"
                             fun memory() = ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }.availMem
                             val thermalStart = thermal()
@@ -210,6 +219,7 @@ class GeneratorService : Service() {
     }
     override fun onDestroy() {
         if (worker?.isActive == true) GeneratorStore.cancel()
+        scope.cancel()
         super.onDestroy()
     }
 }
