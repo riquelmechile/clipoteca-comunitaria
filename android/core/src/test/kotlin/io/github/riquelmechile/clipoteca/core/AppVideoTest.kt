@@ -1,5 +1,6 @@
 package io.github.riquelmechile.clipoteca.core
 
+import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.File
 import kotlin.math.*
@@ -39,6 +40,42 @@ class AppVideoTest {
             assertEquals(dimensions[i], format.width to format.height)
             assertEquals(ceil(format.width * 1.42).toInt(), format.photoWidth)
             assertEquals(ceil(format.height * 1.42).toInt(), format.photoHeight)
+        }
+    }
+
+    @Test fun limiterGlidesAndReachesTarget() {
+        val rate = 48000
+        val source = File.createTempFile("clicks", ".pcm")
+        val dest = File.createTempFile("limited", ".pcm")
+        try {
+            // A quiet tone with a loud click every quarter second: only a limiter gets it to the target.
+            val input = FloatArray(rate * 6) { i ->
+                val k = i % (rate / 4)
+                val click = if (k < 240) {
+                    0.8 * sin(2 * PI * 1500 * k / rate) * (0.5 - 0.5 * cos(2 * PI * k / 239))
+                } else 0.0
+                (0.12 * sin(2 * PI * 220 * i / rate) + click).toFloat()
+            }
+            DataOutputStream(source.outputStream().buffered()).use { out -> input.forEach(out::writeFloat) }
+            val result = Loudness.normalizeFile(source, dest, rate, -14.0, -1.5)
+            assertEquals(-14.0, result.lufs, 0.4)
+            assertTrue(20 * log10(result.peak) <= -1.5 + 1e-6)
+            assertTrue(result.scale >= 0.98)
+            val output = DataInputStream(dest.inputStream().buffered()).use { stream ->
+                FloatArray(input.size) { stream.readFloat() }
+            }
+            // The gain never jumps from one sample to the next: a jump is heard as a click.
+            var worst = 0.0
+            for (i in 1 until input.size) {
+                if (abs(input[i]) > 0.01 && abs(input[i - 1]) > 0.01) {
+                    val before = (output[i - 1] / input[i - 1]).toDouble()
+                    worst = max(worst, abs(output[i] / input[i] / before - 1))
+                }
+            }
+            assertTrue(worst < 0.02, "gain step $worst")
+        } finally {
+            source.delete()
+            dest.delete()
         }
     }
 

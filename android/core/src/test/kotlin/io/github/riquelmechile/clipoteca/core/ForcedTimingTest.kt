@@ -21,9 +21,23 @@ class ForcedTimingTest {
     @Test fun zeroDurationAndEmpty() {
         val real = assertNotNull(ForcedTiming.align(listOf("a"), listOf(AlignmentWord("a", .1, .1)), .3))
         assertEquals(.14, real.single().end, 1e-9)
-        assertNull(ForcedTiming.align(listOf("a"), listOf(AlignmentWord("a", .1, .1)), .12))
+        val tight = assertNotNull(ForcedTiming.align(listOf("a"), listOf(AlignmentWord("a", .1, .1)), .12))
+        assertEquals(.12, tight.single().end, 1e-9)
         assertNull(ForcedTiming.align(emptyList(), emptyList(), 1.0))
         assertNull(ForcedTiming.align(listOf("a"), listOf(AlignmentWord("a", -.1, .2)), 1.0))
+    }
+
+    @Test fun shortWordsAndFrameRounding() {
+        // A 30 ms word right before the next one keeps its own end instead of voiding the line.
+        val close = assertNotNull(ForcedTiming.align(listOf("y", "ya"),
+            listOf(AlignmentWord("y", .10, .13), AlignmentWord("ya", .13, .40)), .5))
+        assertEquals(listOf(Word("y", .10, .13), Word("ya", .13, .40)), close)
+        // The last boundary may fall a frame past the audio: it is cut there.
+        val late = assertNotNull(ForcedTiming.align(listOf("fin"), listOf(AlignmentWord("fin", .2, .508)), .5))
+        assertEquals(.5, late.single().end, 1e-9)
+        assertNull(ForcedTiming.align(listOf("fin"), listOf(AlignmentWord("fin", .2, .6)), .5))
+        assertNull(ForcedTiming.align(listOf("a", "b"),
+            listOf(AlignmentWord("a", .1, .3), AlignmentWord("b", .2, .4)), .5))
     }
 
     @Test fun normalizeAndKeepOwnership() {

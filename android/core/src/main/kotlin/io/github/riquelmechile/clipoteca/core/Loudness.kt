@@ -109,10 +109,15 @@ object Loudness {
     }
 
     /**
-     * Block lookahead (5 ms), immediate attack and 100 ms exponential release.
+     * Limiter with one block (5 ms) of lookahead: the gain glides down before a peak and
+     * recovers with a 50 ms release, never in steps. Gain and limiter threshold are corrected
+     * over a few passes until the target is met.
      * The final sinc scan supplies a conservative correction for intersample peaks.
      * The caller applies scale while encoding the WAV, without another float buffer.
      */
+    private const val PASSES = 6
+    private const val OVERDRIVE_DB = 4.0
+
     fun normalizeFile(
         source: File,
         destination: File,
@@ -124,10 +129,16 @@ object Loudness {
         val inputLevel = measureFile(source, rate, false, check).lufs
         val limit = 10.0.pow(ceiling / 20)
         var gain = if (inputLevel.isFinite()) 10.0.pow((target - inputLevel) / 20) else 1.0
+        // The limiter works on sample peaks; it is aimed lower when intersample peaks pass the ceiling.
+        var threshold = limit
+        // Past this the limiter flattens the programme instead of making it louder.
+        val most = gain * 10.0.pow(OVERDRIVE_DB / 20)
+        var previousGainDb = Double.NaN
+        var previousLufs = Double.NaN
         val block = (rate * 0.005).roundToInt().coerceAtLeast(1)
-        val release = exp(-1.0 / (rate * 0.1))
+        val release = exp(-1.0 / (rate * 0.05))
         var result = FileLevel(Double.NEGATIVE_INFINITY, 0.0)
-        repeat(4) { pass ->
+        repeat(PASSES) { pass ->
             DataInputStream(source.inputStream().buffered()).use { input ->
                 DataOutputStream(destination.outputStream().buffered()).use { output ->
                     var remaining = source.length() / 4
@@ -139,18 +150,26 @@ object Loudness {
                     var current = read()
                     var next = read()
                     var envelope = 1.0
+                    fun allowed(samples: FloatArray): Double {
+                        val maximum = samples.maxOfOrNull { abs(it.toDouble()) } ?: 0.0
+                        return if (maximum > 0) min(1.0, threshold / (gain * maximum)) else 1.0
+                    }
+                    var now = allowed(current)
                     while (current.isNotEmpty()) {
                         check()
-                        val maximum = max(
-                            current.maxOfOrNull { abs(it.toDouble()) } ?: 0.0,
-                            next.maxOfOrNull { abs(it.toDouble()) } ?: 0.0
-                        )
-                        val wanted = if (maximum > 0) min(1.0, limit / (gain * maximum)) else 1.0
-                        for (x in current) {
-                            envelope = if (wanted < envelope) wanted
-                                else wanted + (envelope - wanted) * release
+                        val later = allowed(next)
+                        val start = envelope
+                        val cap = min(now, later)
+                        for ((i, x) in current.withIndex()) {
+                            envelope = if (later < start) {
+                                // The next block needs less gain: glide there over this one, with no step.
+                                min(now, start + (later - start) * (i + 1) / current.size)
+                            } else {
+                                min(cap, 1.0 + (envelope - 1.0) * release)
+                            }
                             output.writeFloat((x * gain * envelope).toFloat())
                         }
+                        now = later
                         current = next
                         next = read()
                     }
@@ -159,8 +178,20 @@ object Loudness {
             val measured = measureFile(destination, rate, true, check)
             val scale = if (measured.peak > limit) limit / measured.peak else 1.0
             result = FileLevel(measured.lufs + 20 * log10(scale), measured.peak * scale, scale)
-            if (!result.lufs.isFinite() || abs(target - result.lufs) <= 0.5 || pass == 3) return result
-            gain *= 10.0.pow((target - result.lufs).coerceIn(-6.0, 6.0) / 20)
+            val error = target - result.lufs
+            if (!result.lufs.isFinite() || abs(error) <= 0.3 || pass == PASSES - 1) return result
+            if (scale < 1.0) threshold *= scale
+            // Once the limiter works, each dB of gain buys less than a dB of loudness: step by what it bought.
+            val gainDb = 20 * log10(gain)
+            val bought = if (previousLufs.isFinite() && abs(gainDb - previousGainDb) > 0.05) {
+                ((result.lufs - previousLufs) / (gainDb - previousGainDb)).coerceIn(0.25, 1.0)
+            } else 1.0
+            previousGainDb = gainDb
+            previousLufs = result.lufs
+            val next = min(gain * 10.0.pow((error / bought).coerceIn(-6.0, 6.0) / 20), most)
+            // Nothing left to correct without crushing the peaks further: keep what there is.
+            if (next == gain && scale >= 1.0) return result
+            gain = next
         }
         return result
     }
