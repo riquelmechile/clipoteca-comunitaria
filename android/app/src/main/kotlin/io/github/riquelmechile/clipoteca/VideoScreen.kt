@@ -186,7 +186,10 @@ internal fun VideoScreen(
                     Text("Ganancia de voz: ${uiDecimal(m.voiceGainDb)} dB")
                     Text("Voz: ${m.voiceSynthesized} sintetizadas, ${m.voiceCacheHits} en caché")
                     Text("Silencio recortado: ${uiDecimal(m.voiceTrimmedSeconds)} s")
-                    m.warnings.filter { it.startsWith("Voz:") }.forEach { Text(it) }
+                    Text("Subtítulos: " + m.alignedLines + " con tiempos reales, " +
+                        m.weightedLines + " por letras, " + m.retriedLines + " repetidas")
+                    m.warnings.filter { it.startsWith("Voz:") || it.contains("subtítulos sin tiempos reales") }
+                        .forEach { Text(it) }
                     m.warnings.filter { it.startsWith("Mezcla:") }.forEach {
                         Text(it, color = MaterialTheme.colorScheme.error)
                     }
@@ -332,7 +335,13 @@ private fun share(context: Context, m: Measurement) {
         put("voice_synthesized", m.voiceSynthesized)
         put("voice_cache_hits", m.voiceCacheHits)
         put("voice_trimmed_seconds", m.voiceTrimmedSeconds)
-        putJsonArray("voice_warnings") { m.warnings.filter { it.startsWith("Voz:") }.forEach { add(it) } }
+        put("aligned_lines", m.alignedLines)
+        put("weighted_lines", m.weightedLines)
+        put("retried_lines", m.retriedLines)
+        putJsonArray("voice_warnings") {
+            m.warnings.filter { it.startsWith("Voz:") || it.contains("subtítulos sin tiempos reales") }
+                .forEach { add(it) }
+        }
         put("script_engine", m.scriptEngine)
         putJsonArray("credits") {
             m.credits.forEach { add(Json.encodeToJsonElement(ClipCredit.serializer(), it)) }

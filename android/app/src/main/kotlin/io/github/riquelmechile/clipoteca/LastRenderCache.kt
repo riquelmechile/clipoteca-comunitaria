@@ -18,6 +18,9 @@ internal data class CachedAudio(
     val cacheHits: Int = 0,
     val removedSeconds: Double = 0.0,
     val voiceWarnings: List<String> = emptyList(),
+    val alignedLines: Int = 0,
+    val weightedLines: Int = 0,
+    val retriedLines: Int = 0,
 )
 
 internal data class CachedPart(
@@ -46,6 +49,8 @@ internal fun visualAudioKey(req: Request, context: Context): String {
         req.inputs.map { listOf(it.scene.id, it.scene.say, it.scene.caption) }.toString(),
         req.settings.music.bpm.toString(), req.settings.voice.toString(), req.voiceEngine, req.allowSilence.toString(),
         voice, VoiceLineFormat.VERSION,
+        if (req.voiceEngine == "ELEVEN" || !exactCaptions(settings)) "letters-default"
+        else "exact:" + AlignerModel(context).ready(req.rawScript().language),
     )
 }
 

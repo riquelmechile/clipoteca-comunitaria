@@ -73,7 +73,7 @@ object VoiceProcessing {
 }
 
 object VoiceLineFormat {
-    const val VERSION = "1"
+    const val VERSION = "2"
     private const val MAX_BYTES = 200L * 1024 * 1024
 
     fun key(
@@ -107,7 +107,7 @@ object VoiceLineFormat {
     }
 
     fun read(input: DataInputStream, size: Long): TrimmedVoice {
-        require(size in 1..MAX_BYTES && input.readUTF() == VERSION)
+        require(size in 1..MAX_BYTES && input.readUTF() in listOf("1", VERSION))
         val rate = input.readInt()
         val removed = input.readDouble()
         val count = input.readInt()

@@ -15,6 +15,7 @@ object FinalQuality {
     fun evaluate(
         probe: VideoProbe, cuts: List<Cut>, scenes: List<SceneResult>,
         lufs: Double?, peak: Double?, silenceEngine: Boolean,
+        captionDetail: String = "Orden y límites temporales",
     ): List<QualityGate> {
         val byId = scenes.associateBy { it.id }
         val expected = cuts.sumOf { it.length }
@@ -61,7 +62,7 @@ object FinalQuality {
             QualityGate("Clips únicos", complete && conflicts.isEmpty(),
                 "${conflicts.size} escenas repetidas; $unknown con algún clip sin revisar"),
             QualityGate("Clips automáticos sin negro ni congelado", bad == 0, "$bad escenas marcadas"),
-            QualityGate("Subtítulos", subtitles, "Orden y límites temporales"),
+            QualityGate("Subtítulos", subtitles, captionDetail),
         )
     }
 }

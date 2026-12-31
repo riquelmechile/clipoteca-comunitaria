@@ -130,6 +130,7 @@ internal fun EnginesPanel(
         SettingsRow("ElevenLabs", elevenStatus, elevenStatus == "Clave guardada", voice == VoiceEngine.ELEVEN) {
             sheet = "ELEVEN"
         }
+        ExactCaptionsPanel(settings, enabled, onChange)
         Text("Clips", style = MaterialTheme.typography.titleLarge)
         StockPanel(settings, enabled)
     }

@@ -287,6 +287,37 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
                 end("carga_modelo_voz", loadStart)
                 return loaded
             }
+            val exact = engine == "LOCAL" && exactCaptions(settings)
+            val alignerModel = AlignerModel(context)
+            val canAlign = exact && alignerModel.ready(script.language)
+            var aligner: com.k2fsa.sherpa.onnx.ForcedAligner? = null
+            var loadFailed = false
+            var alignedLines = 0
+            var weightedLines = 0
+            var retriedLines = 0
+            suspend fun aligned(spoken: String, value: TrimmedVoice): TrimmedVoice? {
+                if (!canAlign || loadFailed || ForcedTiming.words(spoken).isEmpty()) return null
+                val begin = clock.begin()
+                return try {
+                    val active = aligner ?: try {
+                        alignerModel.open(script.language).also { aligner = it }
+                    } catch (e: Throwable) {
+                        loadFailed = true
+                        throw e
+                    }
+                    currentCoroutineContext().ensureActive()
+                    val words = alignWords(active, spoken, value.pcm)
+                    currentCoroutineContext().ensureActive()
+                    words?.let { value.copy(pcm = value.pcm.copy(words = it)) }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                    currentCoroutineContext().ensureActive()
+                    null
+                } finally {
+                    end("alineacion", begin)
+                }
+            }
             val voiceStart = clock.begin()
             data class Line(
                 val file: File, val rate: Int, val count: Int, val seconds: Double, val words: List<Word>,
@@ -304,11 +335,20 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
                         val spoken = TextNorm.normalize(scene.say, script.voice.lexicon, "es")
                         val key = VoiceLineFormat.key(spoken.text, "es", selectedVoice, script.voice.speed,
                             8, engine, identity)
-                        val hit = withContext(Dispatchers.IO) { VoiceLineCache.get(context, key) }
+                        val legacy = VoiceLineFormat.key(spoken.text, "es", selectedVoice, script.voice.speed,
+                            8, engine, identity, version = "1")
+                        val retryKey = VoiceLineFormat.key(spoken.text, "es", selectedVoice,
+                            script.voice.speed, 8, engine, identity, version = "2-alignment-retry")
+                        val retryHit = if (canAlign) withContext(Dispatchers.IO) {
+                            VoiceLineCache.get(context, retryKey)
+                        } else null
+                        val hit = retryHit ?: withContext(Dispatchers.IO) {
+                            VoiceLineCache.get(context, key) ?: VoiceLineCache.get(context, legacy)
+                        }
                         val label = "Voz · Escena " + (i + 1) + " de " + script.scenes.size
                         progress(label + if (hit != null) " (en caché)" else "",
                             0.16f + 0.13f * i / script.scenes.size)
-                        val trimmed = if (hit != null) {
+                        var trimmed = if (hit != null) {
                             cacheHits++
                             hit
                         } else {
@@ -331,13 +371,53 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
                             withContext(Dispatchers.IO) { VoiceLineCache.put(context, key, value) }
                             value
                         }
-                        val pcm = trimmed.pcm
+                        if (canAlign && trimmed.pcm.words.isEmpty()) {
+                            val real = aligned(spoken.text, trimmed)
+                            if (real != null) {
+                                trimmed = real
+                                withContext(Dispatchers.IO) {
+                                    VoiceLineCache.put(context, if (retryHit != null) retryKey else key, real)
+                                }
+                            } else if (hit == null && !loadFailed && ForcedTiming.words(spoken.text).isNotEmpty()) {
+                                val begin = System.nanoTime()
+                                try {
+                                    val repeated = VoiceProcessing.trim(motor().synthesize(
+                                        spoken.text, "es", script.voice.voice, script.voice.speed * .97, 8, 2))
+                                    if (repeated.pcm.samples.isNotEmpty()) {
+                                        val elapsed = (System.nanoTime() - begin) / 1e9
+                                        timings += VoiceTiming(scene.id, elapsed, repeated.pcm.seconds,
+                                            elapsed / repeated.pcm.seconds, 8, 2)
+                                        retriedLines++
+                                        trimmed = aligned(spoken.text, repeated) ?: repeated
+                                        withContext(Dispatchers.IO) { VoiceLineCache.put(context, retryKey, trimmed) }
+                                    }
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (_: Exception) {
+                                    // Keep the first valid audio if the retry itself fails.
+                                }
+                            }
+                        }
+                        val pcm = if (engine == "LOCAL" && !canAlign) trimmed.pcm.copy(words = emptyList())
+                            else trimmed.pcm
                         removedSeconds += trimmed.removedSeconds
                         val caption = scene.caption ?: scene.say
                         val display = TextNorm.normalize(caption, script.voice.lexicon, "es")
                         val same = TextNorm.words(display.text) == TextNorm.words(spoken.text)
                         val mapped = if (same) display else SpokenText(spoken.text, emptyList(), emptyList())
-                        val captionTiming = VoiceProcessing.captions(caption, mapped, pcm, engine == "ELEVEN")
+                        val exactMapping = if (canAlign && pcm.words.isNotEmpty() && same)
+                            ForcedTiming.mapping(mapped) else null
+                        val realCaption = if (exactMapping != null)
+                            VoiceProcessing.captions(caption, exactMapping, pcm, true) else null
+                        val captionTiming = if (realCaption != null && !realCaption.warning) realCaption else
+                            VoiceProcessing.captions(caption, mapped,
+                                if (engine == "LOCAL") pcm.copy(words = emptyList()) else pcm, engine == "ELEVEN")
+                        val hasReal = (realCaption != null && !realCaption.warning) ||
+                            (engine == "ELEVEN" && pcm.words.isNotEmpty() && !captionTiming.warning)
+                        if (hasReal) alignedLines++ else weightedLines++
+                        if (exact && !hasReal) {
+                            voiceWarnings += "Escena " + (i + 1) + ": subtítulos sin tiempos reales"
+                        }
                         if (captionTiming.warning) {
                             voiceWarnings += "Voz: escena " + (i + 1) + ", correspondencia distinta; reparto parejo"
                         }
@@ -349,11 +429,22 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
                                 out.writeFloat(sample)
                             }
                         }
-                        Line(file, pcm.rate, pcm.samples.size, pcm.seconds, pcm.words, captionTiming.words)
+                        Line(file, pcm.rate, pcm.samples.size, pcm.seconds,
+                            if (engine == "LOCAL") emptyList() else pcm.words, captionTiming.words)
                     }
                 }
             } finally {
-                withContext(NonCancellable + Dispatchers.Default) { (voice as? SupertonicVoice)?.close() }
+                withContext(NonCancellable + Dispatchers.Default) {
+                    try {
+                        aligner?.release()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Throwable) {
+                        // An optional alignment engine must not abort rendering.
+                    } finally {
+                        (voice as? SupertonicVoice)?.close()
+                    }
+                }
             }
             end("voz", voiceStart)
             val cuts = Timeline.buildApp(script, lines.map { it.seconds }).mapIndexed { i, cut ->
@@ -361,11 +452,12 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
                     it.copy(start = it.start + 0.3, end = it.end + 0.3)
                 })
             }
-            if (cached != null && cached.key == cacheKey && synthesized == 0) {
+            if (cached != null && cached.key == cacheKey && synthesized == 0 && retriedLines == 0) {
                 withContext(Dispatchers.IO) { File(cached.dir, "voice.mp4").copyTo(File(dir, "voice.mp4")) }
                 return cached.audio.copy(cuts = cuts, timings = emptyList(), synthesized = synthesized,
                     cacheHits = cacheHits, removedSeconds = removedSeconds, voiceWarnings = voiceWarnings.toList(),
-                    voiceGainDb = 20 * log10(voiceMeter.gain()))
+                    voiceGainDb = 20 * log10(voiceMeter.gain()), alignedLines = alignedLines,
+                    weightedLines = weightedLines, retriedLines = retriedLines)
             }
             val total = cuts.sumOf { it.length }
             space(total)
@@ -461,7 +553,8 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
             end("codificacion_audio", ac)
             return CachedAudio(cuts, voiceLabel, level, peak, timings.toList(),
                 plan?.keyName.orEmpty(), plan?.mode.orEmpty(), plan?.tempo.orEmpty(), 20 * log10(voiceGain),
-                synthesized, cacheHits, removedSeconds, voiceWarnings.toList())
+                synthesized, cacheHits, removedSeconds, voiceWarnings.toList(), alignedLines, weightedLines,
+                retriedLines)
             }
             val audio = File(dir, "voice.mp4")
             val audioData = prepareAudio()
@@ -704,6 +797,9 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
             val quality = FinalQuality.evaluate(
                 withContext(Dispatchers.IO) { MediaQuality.probe(output.path) },
                 cuts, sceneResults, audioData.level, audioData.peak, audioData.label.startsWith("Silencio"),
+                if (audioData.weightedLines == 0) "tiempos reales"
+                else if (audioData.alignedLines == 0) "por letras"
+                else "tiempos reales / por letras",
             )
 
             progress("Guardar", 0.98f)
@@ -716,7 +812,7 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
             val seconds = clock.snapshot().toMutableMap()
             seconds["revision_clips"] = (seconds["revision_clips"] ?: 0.0) + pool.reviewSeconds
             seconds["descarga_clips"] = ((seconds["descarga_clips"] ?: 0.0) - pool.reviewSeconds).coerceAtLeast(0.0)
-            listOf("descarga_clips", "lectura_local", "pausa_termica", "musica").forEach {
+            listOf("descarga_clips", "lectura_local", "pausa_termica", "musica", "alineacion").forEach {
                 seconds.putIfAbsent(it, 0.0)
             }
             val mixWarnings = if (req.settings.musicEnabled &&
@@ -732,7 +828,8 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
                 script.music.mood, script.music.bpm, req.settings.musicVolume,
                 req.settings.musicKind, req.settings.effectiveGenre, req.effectiveSeed(),
                 audioData.keyName, audioData.mode, audioData.tempo, audioData.voiceGainDb,
-                audioData.synthesized, audioData.cacheHits, audioData.removedSeconds, quality)
+                audioData.synthesized, audioData.cacheHits, audioData.removedSeconds, quality,
+                audioData.alignedLines, audioData.weightedLines, audioData.retriedLines)
             withContext(Dispatchers.IO) {
                 if (StatFs(dir.path).availableBytes > 64L * 1024 * 1024) {
                     LastRenderCache.store(context, dir, cacheKey, visualKey, audioData, prepared, sceneResults, visuals)
