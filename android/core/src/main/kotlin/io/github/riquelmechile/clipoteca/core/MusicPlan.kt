@@ -177,7 +177,11 @@ object MusicComposer {
                 for (n in chord) {
                     emit(Layer.PAD, a, d, n, 0.36 + 0.16 * energy, 0.30)
                     if (energy >= 0.35 && genre != "ambient") {
-                        val step = if (genre == "epic" || genre == "upbeat") 0.5 else span.toDouble()
+                        val step = when (genre) {
+                            "epic" -> 0.5
+                            "upbeat" -> 1.0
+                            else -> span.toDouble()
+                        }
                         var b = if (genre == "upbeat") 0.5 else 0.0
                         while (b < span) {
                             emit(Layer.CHORD, a + b * beat, min(step * beat * 0.85, d - b * beat),

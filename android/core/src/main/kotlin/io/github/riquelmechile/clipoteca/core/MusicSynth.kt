@@ -29,18 +29,20 @@ class MusicSynth(
         private val layer = event.layer
         private val step = 440.0 * 2.0.pow((event.midi - 69) / 12.0) * SIZE / RATE
         private val cutoff = 1 - exp(-2 * PI * (180 + event.brightness * 3100) / RATE)
-        private val attack = min(event.duration / 3 + 1, when (layer) {
-            Layer.PAD -> 9000
-            Layer.CHORD -> if (plan.genre == "epic") 1400 else 260
-            Layer.RISE -> event.duration
-            else -> 120
-        })
         private val release = min(event.duration / 2 + 1, if (layer == Layer.PAD) 12000 else 4800)
+        // A rise swells for its whole length; every other voice has a short attack.
+        private val attack = if (layer == Layer.RISE) max(1, event.duration - release) else
+            min(event.duration / 3 + 1, when (layer) {
+                Layer.PAD -> 9000
+                Layer.CHORD -> if (plan.genre == "epic") 1400 else 260
+                else -> 120
+            })
         private val decay = exp(-1.0 / (RATE * when (layer) {
             Layer.KICK -> 0.08
             Layer.SNARE -> 0.045
             Layer.HAT -> 0.018
             Layer.MELODY, Layer.FILL -> 0.4
+            Layer.ACCENT -> if (plan.genre == "ambient") 0.22 else 0.11
             else -> 1.2
         }))
         private var envelope = 1.0
@@ -87,7 +89,7 @@ class MusicSynth(
             low += cutoff * (raw - low)
             val signal = if (layer == Layer.HAT || layer == Layer.RISE) raw - low else low
             val dynamic = when (layer) {
-                Layer.KICK, Layer.SNARE, Layer.HAT, Layer.MELODY, Layer.FILL -> envelope
+                Layer.KICK, Layer.SNARE, Layer.HAT, Layer.MELODY, Layer.FILL, Layer.ACCENT -> envelope
                 Layer.CHORD -> 0.6 + 0.4 * envelope
                 else -> 1.0
             }
@@ -98,7 +100,9 @@ class MusicSynth(
                 Layer.BASS -> 0.32
                 Layer.CHORD -> 0.18
                 Layer.KICK -> 0.45
-                Layer.HAT, Layer.SNARE -> 0.22
+                Layer.HAT -> 0.22
+                Layer.SNARE -> 0.75
+                Layer.ACCENT -> 0.42
                 else -> 0.28
             }
         }
