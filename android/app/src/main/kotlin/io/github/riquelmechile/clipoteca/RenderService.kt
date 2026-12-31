@@ -49,9 +49,11 @@ class RenderService:Service(){
                 RenderStore.state.value = previous.copy(stage = "Cancelado", running = false)
             }
             catch (e: Exception) {
-                val message = if (e is StockError) e.message else
-                    "No se completó el render: " + e.javaClass.simpleName +
-                        if (e is IllegalArgumentException) ": " + e.message.orEmpty().take(240) else ""
+                val message = when (e) {
+                    is StockError -> e.message
+                    is RenderFailure -> e.message + " · " + failureDetail(requireNotNull(e.cause))
+                    else -> "No se completó el render: " + failureDetail(e)
+                }
                 RenderStore.state.value = previous.copy(stage = "Falló", running = false, error = message)
             }
             finally{stopForeground(STOP_FOREGROUND_REMOVE);stopSelf()}

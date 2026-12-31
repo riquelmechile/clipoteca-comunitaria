@@ -191,6 +191,22 @@ private class SceneOverlay(
         canvas.restore()
     }
 }
+internal class RenderFailure(message: String, cause: Throwable) : Exception(message, cause)
+
+/** Class, export error code and message of a failure and of its first causes, for the user to report. */
+@androidx.annotation.OptIn(UnstableApi::class)
+internal fun failureDetail(error: Throwable): String {
+    val parts = mutableListOf<String>()
+    var current: Throwable? = error
+    while (current != null && parts.size < 4) {
+        val code = (current as? ExportException)?.let { " ${it.errorCodeName} (${it.errorCode})" }.orEmpty()
+        val text = current.message?.trim().orEmpty().take(if (parts.isEmpty()) 240 else 160)
+        parts += current.javaClass.simpleName + code + if (text.isEmpty()) "" else ": $text"
+        current = current.cause
+    }
+    return parts.joinToString(" ← ")
+}
+
 @androidx.annotation.OptIn(UnstableApi::class)
 internal class Renderer(private val context:Context,private val stage:(String,Float)->Unit) {
     private val clock=Timings()
@@ -467,6 +483,7 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
                 export(Composition.Builder(listOf(sequence)).build(), mp4, fmt, prepared = true)
             }) { source -> progress("Buscando en $source", 0.43f) }
             val credits = linkedMapOf<String, ClipCredit>()
+            val unusable = mutableSetOf<String>()
             val video = mutableListOf<EditedMediaItem>()
             val sceneResults = mutableListOf<SceneResult>()
             val prepared = mutableListOf<CachedPart>()
@@ -483,6 +500,8 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
                 val lengthMs = (cut.length * 1000).roundToLong()
                 var offsetMs = 0L
                 var reused = false
+                var failedPrepare: Exception? = null
+                var failedCount = 0
                 var previous: ResolvedClip? = null
                 val sceneClips = mutableListOf<SceneClip>()
                 val inspections = mutableListOf<ClipInspection>()
@@ -518,11 +537,18 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
                     val mediaStart = clock.begin()
                     val path = if (input.source == Source.BIBLIOTECA) {
                         val before = used.toSet()
-                        val selected = pool.resolve(
-                            terms, remaining, used, format, dir,
-                            input.scene.title.ifBlank { input.scene.id }, previous,
-                            input.excluded, images.values.flatten()
-                        )
+                        val selected = try {
+                            pool.resolve(
+                                terms, remaining, used, format, dir,
+                                input.scene.title.ifBlank { input.scene.id }, previous,
+                                input.excluded + unusable, images.values.flatten()
+                            )
+                        } catch (e: StockError) {
+                            val failure = failedPrepare ?: throw e
+                            throw RenderFailure(
+                                "Escena ${i + 1}: el teléfono no pudo preparar los clips encontrados", failure
+                            )
+                        }
                         approximate = approximate || selected.approximate
                         if (selected.foundBy.isNotBlank()) foundBy += selected.foundBy
                         if (selected.credit.key in before) reused = true
@@ -608,10 +634,32 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
-                        if (input.source != Source.BIBLIOTECA) {
-                            throw IllegalArgumentException("Escena ${i + 1}: el teléfono no pudo decodificar el medio", e)
+                        intermediate.delete()
+                        val bad = previous
+                        if (input.source != Source.BIBLIOTECA || bad == null) {
+                            throw RenderFailure("Escena ${i + 1}: el teléfono no pudo preparar el medio", e)
                         }
-                        throw e
+                        // An automatic clip this phone cannot prepare is dropped and another one is searched.
+                        failedCount++
+                        failedPrepare = e
+                        unusable += bad.credit.key
+                        if (failedCount >= 3) {
+                            throw RenderFailure(
+                                "Escena ${i + 1}: el teléfono no pudo preparar los clips encontrados", e
+                            )
+                        }
+                        pool.warnings += "Escena ${i + 1}: se descartó un clip que el teléfono no pudo preparar: " +
+                            failureDetail(e).take(200)
+                        val key = bad.credit.key
+                        if (sceneClips.none { it.credit.key == key } &&
+                            sceneResults.none { scene -> scene.clips.any { it.credit.key == key } }) {
+                            credits.remove(key)
+                        }
+                        inspections.removeAt(inspections.lastIndex)
+                        bad.file.delete()
+                        previous = null
+                        end("preparacion", prep)
+                        continue
                     }
                     if (image) path?.delete()
                     val overlay = OverlayEffect(listOf(SceneOverlay(cut, offsetMs / 1000.0, format.aspect,
@@ -645,7 +693,13 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
                 EditedMediaItemSequence.withAudioFrom(listOf(finalAudio))
             )).setTransmuxAudio(true).build()
             val output = File(dir, "result.mp4")
-            export(composition, output, format)
+            try {
+                export(composition, output, format)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                throw RenderFailure("No se pudo componer el video final", e)
+            }
             end("composicion_video", enc)
             val quality = FinalQuality.evaluate(
                 withContext(Dispatchers.IO) { MediaQuality.probe(output.path) },

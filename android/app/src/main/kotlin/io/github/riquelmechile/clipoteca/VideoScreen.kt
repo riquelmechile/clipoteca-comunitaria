@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -44,7 +45,7 @@ internal fun VideoScreen(
     var technical by rememberSaveable { mutableStateOf(false) }
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         ScreenTitle(if (state.running) "Creando video" else if (state.movie != null) "Video listo" else "Video")
-        state.error?.let { Text(it, color = Coral) }
+        state.error?.let { SelectionContainer { Text(it, color = Coral) } }
         if (state.running) {
             val stages = listOf("Voz", "Clips", "Montaje", "Guardar")
             val index = when {
