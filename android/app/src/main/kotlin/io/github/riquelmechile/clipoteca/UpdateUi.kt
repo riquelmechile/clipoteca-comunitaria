@@ -39,14 +39,14 @@ internal fun UpdateCard(state: UpdateState, renderRunning: Boolean) {
                 state.downloading -> {
                     Text("Descargando ${state.progress} %")
                     LinearProgressIndicator(progress = { state.progress / 100f }, modifier = Modifier.fillMaxWidth())
-                    OutlinedButton(onClick = { UpdateStore.cancel() }) { Text("Cancelar") }
+                    SecondaryAction(onClick = { UpdateStore.cancel() }) { Text("Cancelar") }
                 }
                 else -> {
                     if (renderRunning) Text("Termina el render o la medición antes de actualizar.")
                     if (!context.packageManager.canRequestPackageInstalls()) {
                         Text("Android necesita permiso para instalar aplicaciones desde Clipoteca.")
                     }
-                    Button(
+                    PrimaryAction(
                         enabled = !renderRunning && !state.checking,
                         onClick = {
                             if (!context.packageManager.canRequestPackageInstalls()) {
@@ -78,7 +78,7 @@ internal fun UpdateCard(state: UpdateState, renderRunning: Boolean) {
 internal fun UpdateAbout(state: UpdateState) {
     val context = LocalContext.current
     Text("Versión instalada: ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
-    OutlinedButton(
+    SecondaryAction(
         enabled = !state.checking && !state.busy,
         onClick = { UpdateStore.check(context.applicationContext, manual = true) }
     ) { Text(if (state.checking) "Buscando…" else "Buscar actualización") }

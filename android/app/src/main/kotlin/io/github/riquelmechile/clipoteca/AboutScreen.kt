@@ -31,11 +31,12 @@ internal fun AboutScreen(update: UpdateState, running: Boolean, canRender: Boole
     val context = LocalContext.current
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        ClipMark(Modifier.size(64.dp))
         ScreenTitle("Acerca")
         Text("Clipoteca Comunitaria, MIT", style = MaterialTheme.typography.titleLarge)
         UpdateAbout(update)
         UpdateCard(update, running)
-        OutlinedButton(enabled = canRender, onClick = {
+        SecondaryAction(enabled = canRender, onClick = {
             LastRenderCache.clear(context)
             notice("Caché borrada")
         }) { Text("Borrar caché") }

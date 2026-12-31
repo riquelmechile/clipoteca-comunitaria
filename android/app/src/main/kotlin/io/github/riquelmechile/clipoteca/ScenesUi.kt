@@ -80,6 +80,8 @@ internal fun ScenesPanel(
                                 }
                             }
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp)).background(Pelicula).padding(horizontal = 4.dp)) {
+                                FilmHoles(Modifier.fillMaxWidth().height(10.dp), vertical = false)
                                 Box(Modifier.fillMaxWidth().aspectRatio(ratio).clip(RoundedCornerShape(6.dp))
                                     .background(Tinta).clickable { selected = item.id },
                                     contentAlignment = Alignment.Center) {
@@ -87,6 +89,8 @@ internal fun ScenesPanel(
                                         Image(it.asImageBitmap(), "Miniatura de escena", Modifier.fillMaxSize(),
                                             contentScale = ContentScale.Crop)
                                     } ?: ClipIcon("Reproducir")
+                                }
+                                FilmHoles(Modifier.fillMaxWidth().height(10.dp), vertical = false)
                                 }
                                 Text(item.title.ifBlank { "Escena" }, maxLines = 2)
                                 if (item.approximate) Text("aproximado", color = Bruma)
@@ -115,10 +119,10 @@ internal fun ScenesPanel(
             Text(listOf(credit.source, credit.author, credit.license).filter { it.isNotBlank() }
                 .joinToString(", "))
         }
-        OutlinedButton(enabled = enabled, onClick = { selected = null; replace(scene) }) {
+        SecondaryAction(enabled = enabled, onClick = { selected = null; replace(scene) }) {
             Text(if (scene.replaceable) "Cambiar clip" else "Volver a buscar clip")
         }
-        OutlinedButton(enabled = enabled, onClick = {
+        SecondaryAction(enabled = enabled, onClick = {
             picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
         }) { Text(if (scene.replaceable) "Usar foto o video mío" else "Cambiar medio") }
         SceneGenerator(scene, movie, enabled, goToModels) { result ->

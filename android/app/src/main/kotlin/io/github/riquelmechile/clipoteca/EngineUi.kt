@@ -148,7 +148,7 @@ internal fun EnginesPanel(
                 "NANO" -> {
         if (script == ScriptEngine.NANO && state == FeatureStatus.DOWNLOADABLE && !downloading) {
             Text("Este teléfono lo trae. Falta bajar el modelo una vez.")
-            OutlinedButton(enabled = enabled && !nanoBusy && !checking, onClick = { download() }) {
+            SecondaryAction(enabled = enabled && !nanoBusy && !checking, onClick = { download() }) {
                 Text("Descargar")
             }
         }
@@ -169,12 +169,12 @@ internal fun EnginesPanel(
             LinearProgressIndicator(Modifier.fillMaxWidth())
         }
         if (state == FeatureStatus.DOWNLOADABLE && script != ScriptEngine.NANO) {
-            OutlinedButton(enabled = enabled && !nanoBusy && !checking, onClick = { download() }) {
+            SecondaryAction(enabled = enabled && !nanoBusy && !checking, onClick = { download() }) {
                 Text("Descargar")
             }
         }
         if (state == FeatureStatus.AVAILABLE) {
-            OutlinedButton(enabled = enabled && !nanoBusy && !checking, onClick = {
+            SecondaryAction(enabled = enabled && !nanoBusy && !checking, onClick = {
                 nanoBusy = true
                 nanoError = null
                 scope.launch {
@@ -196,7 +196,7 @@ internal fun EnginesPanel(
             }) { Text("Probar") }
         }
         Text(nanoMessage)
-        OutlinedButton(enabled = !nanoBusy && !checking, onClick = { refresh++ }) {
+        SecondaryAction(enabled = !nanoBusy && !checking, onClick = { refresh++ }) {
             Text("Volver a comprobar")
         }
         TextButton(onClick = { expanded = !expanded }) {
@@ -205,20 +205,20 @@ internal fun EnginesPanel(
         if (expanded) {
             val diagnosis = nanoDiagnosis(nanoStatus, nanoError, aiCore)
             Text(diagnosis, style = MaterialTheme.typography.bodySmall)
-            OutlinedButton(onClick = {
+            SecondaryAction(onClick = {
                 val clipboard = context.getSystemService(ClipboardManager::class.java)
                 clipboard?.setPrimaryClip(ClipData.newPlainText("Diagnóstico Gemini Nano", diagnosis))
             }) { Text("Copiar diagnóstico") }
         }
 
-                    OutlinedButton(enabled = enabled && nanoStatus?.selectable == true, onClick = {
+                    SecondaryAction(enabled = enabled && nanoStatus?.selectable == true, onClick = {
                         selectScript(ScriptEngine.NANO)
                     }) { Text("Usar este motor") }
                 }
                 "LOCAL", "MANUAL" -> {
                     Text(if (id == "LOCAL") "Voz local, sin clave. Se descarga con consentimiento al crear video."
                         else "Escribe o pega tu guion sin usar un motor de IA.")
-                    OutlinedButton(enabled = enabled, onClick = {
+                    SecondaryAction(enabled = enabled, onClick = {
                         if (id == "LOCAL") selectVoice(VoiceEngine.LOCAL) else selectScript(ScriptEngine.MANUAL)
                     }) { Text("Usar este motor") }
                 }
@@ -227,7 +227,7 @@ internal fun EnginesPanel(
                     if (id == "ELEVEN") Text("El plan gratuito de ElevenLabs no incluye uso comercial.")
                     val hasKey = keyStatus(id) == "Clave guardada"
                     if (!hasKey) Text("Guarda tu clave para poder usarlo.", color = Bruma)
-                    OutlinedButton(enabled = enabled && hasKey, onClick = {
+                    SecondaryAction(enabled = enabled && hasKey, onClick = {
                         if (id == "ELEVEN") selectVoice(VoiceEngine.ELEVEN)
                         else selectScript(ScriptEngine.valueOf(id))
                     }) { Text("Usar este motor") }
@@ -338,10 +338,10 @@ private fun CloudCard(
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                OutlinedButton(enabled = enabled && !busy, onClick = {
+                SecondaryAction(enabled = enabled && !busy, onClick = {
                     action { message = "Guardado" }
                 }) { Text("Guardar") }
-                OutlinedButton(enabled = enabled && !busy, onClick = {
+                SecondaryAction(enabled = enabled && !busy, onClick = {
                     try {
                         settings.deleteKey(id)
                         secret = ""
@@ -354,7 +354,7 @@ private fun CloudCard(
                 }) { Text("Borrar clave") }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                OutlinedButton(enabled = enabled && !busy, onClick = {
+                SecondaryAction(enabled = enabled && !busy, onClick = {
                     action {
                         if (id == "ELEVEN") {
                             val motor = ElevenVoice(settings)
@@ -366,7 +366,7 @@ private fun CloudCard(
                         message = "Lista actualizada"
                     }
                 }) { Text("Actualizar lista") }
-                OutlinedButton(enabled = enabled && !busy, onClick = {
+                SecondaryAction(enabled = enabled && !busy, onClick = {
                     action {
                         val ok = if (id == "ELEVEN") {
                             ElevenVoice(settings).synthesize("Hola.", "es", "", 1.0, 0, 0).samples.isNotEmpty()
@@ -526,7 +526,7 @@ internal fun GenerateDialog(
             }
             if (short && nanoStatus?.state == FeatureStatus.DOWNLOADABLE) {
                 Text("Este teléfono lo trae. Falta bajar el modelo una vez.")
-                OutlinedButton(enabled = !running, onClick = {
+                SecondaryAction(enabled = !running, onClick = {
                     job = scope.launch {
                         try {
                             NanoEngine.download { message = it }
@@ -547,7 +547,7 @@ internal fun GenerateDialog(
                 }) { Text("Descargar") }
             }
             if (short && nanoStatus?.selectable != true) {
-                Text("Consulta la disponibilidad y los detalles de Gemini Nano en Motores.")
+                Text("Consulta la disponibilidad y los detalles de Gemini Nano en Ajustes.")
             }
             if (engine != ScriptEngine.MANUAL && !short) {
                 Text("El tema se enviará al proveedor seleccionado y puede generar costos.")
@@ -571,7 +571,7 @@ internal fun GenerateDialog(
             }
         }
         if (partial) {
-            Button(onClick = dismiss) { Text("Listo") }
-        } else Button(enabled = canGenerate, onClick = { startGeneration() }) { Text(if (replacing) "Crear y reemplazar" else "Crear") }
+            PrimaryAction(onClick = dismiss) { Text("Listo") }
+        } else PrimaryAction(enabled = canGenerate, onClick = { startGeneration() }) { Text(if (replacing) "Crear y reemplazar" else "Crear") }
     }
 }

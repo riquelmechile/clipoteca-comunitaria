@@ -88,22 +88,22 @@ internal fun GeneratorModels(settings: EngineSettings) {
     if (fetch != null) {
         Text("Descargando " + gb(state.done) + " de " + gb(state.total))
         LinearProgressIndicator(progress = { if (state.total > 0) state.done.toFloat() / state.total else 0f })
-        OutlinedButton(onClick = GeneratorStore::cancel) { Text("Cancelar") }
+        SecondaryAction(onClick = GeneratorStore::cancel) { Text("Cancelar") }
     }
     if (!state.unavailable && state.retry == null) {
-        if (!image) Button(enabled = !state.busy, onClick = { request(PhoneGenerator.Pack.IMAGE) }) {
+        if (!image) SecondaryAction(enabled = !state.busy, onClick = { request(PhoneGenerator.Pack.IMAGE) }) {
             Text("Descargar imagen (2,9 GB)")
         }
-        if (!video) Button(enabled = !state.busy, onClick = { request(PhoneGenerator.Pack.VIDEO) }) {
+        if (!video) SecondaryAction(enabled = !state.busy, onClick = { request(PhoneGenerator.Pack.VIDEO) }) {
             Text("Descargar imagen y video (" + if (image || sizes[2] > 0L) gb(sizes[1]) + " restantes)" else "8,0 GB)")
         }
     }
     state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
     state.retry?.let { retry ->
-        Button(enabled = !state.busy, onClick = { start(retry.pack) }) { Text("Continuar descarga") }
+        PrimaryAction(enabled = !state.busy, onClick = { start(retry.pack) }) { Text("Continuar descarga") }
     }
     Text("Espacio ocupado: " + gb(sizes[2]))
-    OutlinedButton(enabled = !state.busy && sizes[2] > 0, onClick = { remove = true }) { Text("Borrar modelos") }
+    SecondaryAction(enabled = !state.busy && sizes[2] > 0, onClick = { remove = true }) { Text("Borrar modelos") }
     consent?.let { name ->
         val pack = PhoneGenerator.Pack.valueOf(name)
         AlertDialog(onDismissRequest = { consent = null }, title = { Text("Condiciones de uso") }, text = {
@@ -135,7 +135,7 @@ private fun GeneratorProgress(state: GeneratorState) {
     LinearProgressIndicator(progress = { state.fraction.coerceIn(0f, 1f) })
     if (job.request.video) Text("Parte " + state.part + " de " + PhoneGenerator.parts(job.request.seconds))
     Text("Tiempo transcurrido: " + ((now - state.started).coerceAtLeast(0) / 1000) + " s")
-    OutlinedButton(onClick = GeneratorStore::cancel) { Text("Cancelar") }
+    SecondaryAction(onClick = GeneratorStore::cancel) { Text("Cancelar") }
 }
 
 private fun saveGenerated(context: Context, result: GeneratedResult) {
@@ -211,21 +211,19 @@ internal fun GeneratorScreen(settings: EngineSettings, goToModels: () -> Unit) {
         ScreenTitle("Generar")
         if (!image) {
             Text("Crea imágenes y clips con el procesador neuronal del teléfono. Descarga los modelos una sola vez.")
-            Button(onClick = goToModels) { Text("Ir a Motores") }
+            PrimaryAction(onClick = goToModels) { Text("Ir a Ajustes") }
         } else {
             OutlinedTextField(prompt, { prompt = it; translated = ""; warning = "" }, enabled = enabled && !translating,
                 label = { Text("Describe lo que quieres generar") }, modifier = Modifier.fillMaxWidth())
             Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                for (choice in listOf("Imagen", "Video", "Foto a video")) FilterChip(
-                    selected = mode == choice, onClick = { mode = choice }, enabled = enabled && !translating, label = { Text(choice) })
+                for (choice in listOf("Imagen", "Video", "Foto a video")) ChoiceChip(choice, mode == choice, enabled && !translating) { mode = choice }
             }
             if (mode != "Imagen") {
-                if (!video) Button(onClick = goToModels) { Text("Descargar video en Motores") }
-                if (mode == "Foto a video") OutlinedButton(enabled = enabled, onClick = {
+                if (!video) SecondaryAction(onClick = goToModels) { Text("Descargar video en Ajustes") }
+                if (mode == "Foto a video") SecondaryAction(enabled = enabled, onClick = {
                     picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                 }) { Text(if (first == null) "Elegir foto" else "Cambiar foto") }
-                Row { for (s in listOf(2,4,6,8)) FilterChip(selected = seconds == s, onClick = { seconds = s },
-                    enabled = enabled, label = { Text(s.toString() + " s") }) }
+                Row { for (s in listOf(2,4,6,8)) ChoiceChip(s.toString() + " s", seconds == s, enabled) { seconds = s } }
                 Text(estimate(seconds.toDouble()))
             } else Text("Unos segundos (primera carga: unos 6 s adicionales)")
             TextButton(enabled = enabled && !translating && prompt.isNotBlank(), onClick = {
@@ -241,7 +239,7 @@ internal fun GeneratorScreen(settings: EngineSettings, goToModels: () -> Unit) {
             OutlinedTextField(translated, { translated = it }, enabled = enabled && !translating,
                 label = { Text("Texto en inglés (editable)") }, modifier = Modifier.fillMaxWidth())
             if (warning.isNotBlank()) Text(warning)
-            Button(enabled = enabled && !translating && prompt.isNotBlank() &&
+            PrimaryAction(enabled = enabled && !translating && prompt.isNotBlank() &&
                 (mode == "Imagen" || video) && (mode != "Foto a video" || first != null), onClick = {
                 scope.launch {
                     translating = true
@@ -261,19 +259,19 @@ internal fun GeneratorScreen(settings: EngineSettings, goToModels: () -> Unit) {
         state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         state.result?.takeIf { it.request.scene == null }?.let { result ->
             GeneratedPreview(result)
-            OutlinedButton(enabled = enabled, onClick = {
+            SecondaryAction(enabled = enabled, onClick = {
                 GeneratorStore.start(context, GeneratorJob.Make(result.request.copy(seed = result.request.seed + 1)))
             }) { Text("Otra versión") }
-            if (!result.request.video && video) OutlinedButton(enabled = enabled, onClick = {
+            if (!result.request.video && video) SecondaryAction(enabled = enabled, onClick = {
                 GeneratorStore.start(context, GeneratorJob.Make(result.request.copy(video = true, seconds = seconds.toDouble(),
                     first = result.uri(context))))
             }) { Text("Animar esta imagen") }
-            OutlinedButton(onClick = { scope.launch {
+            SecondaryAction(onClick = { scope.launch {
                 warning = try { withContext(Dispatchers.IO) { saveGenerated(context, result) }
                     if (Build.VERSION.SDK_INT >= 29) "Guardado en la galería" else "Guardado en almacenamiento privado"
                 } catch (e: Exception) { e.message ?: "No se pudo guardar" }
             } }) { Text("Guardar en la galería") }
-            OutlinedButton(onClick = {
+            SecondaryAction(onClick = {
                 val uri = result.uri(context)
                 val send = Intent(Intent.ACTION_SEND).setType(if (result.request.video) "video/mp4" else "image/jpeg")
                     .putExtra(Intent.EXTRA_STREAM, uri).putExtra(Intent.EXTRA_TEXT, GENERATED_CREDIT)
@@ -319,8 +317,8 @@ internal fun SceneGenerator(scene: SceneResult, movie: Uri, enabled: Boolean, go
             } finally { translating = false }
         }
     }
-    OutlinedButton(enabled = enabled && !state.busy, onClick = { choose(false) }) { Text("Generar imagen") }
-    OutlinedButton(enabled = enabled && !state.busy, onClick = { choose(true) }) { Text("Generar video") }
+    SecondaryAction(enabled = enabled && !state.busy, onClick = { choose(false) }) { Text("Generar imagen") }
+    SecondaryAction(enabled = enabled && !state.busy, onClick = { choose(true) }) { Text("Generar video") }
     if ((state.job as? GeneratorJob.Make)?.request?.scene == scene.id) GeneratorProgress(state)
     state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
     mode?.let { selected ->
@@ -336,8 +334,8 @@ internal fun SceneGenerator(scene: SceneResult, movie: Uri, enabled: Boolean, go
     }
     state.result?.takeIf { it.request.scene == scene.id }?.let { result ->
         GeneratedPreview(result)
-        Button(enabled = enabled && !state.busy, onClick = { use(result) }) { Text("Usar en la escena") }
-        OutlinedButton(enabled = enabled && !state.busy, onClick = {
+        PrimaryAction(enabled = enabled && !state.busy, onClick = { use(result) }) { Text("Usar en la escena") }
+        SecondaryAction(enabled = enabled && !state.busy, onClick = {
             GeneratorStore.start(context, GeneratorJob.Make(result.request.copy(seed = result.request.seed + 1)))
         }) { Text("Otra versión") }
         TextButton(enabled = !state.busy, onClick = GeneratorStore::discard) { Text("Descartar") }

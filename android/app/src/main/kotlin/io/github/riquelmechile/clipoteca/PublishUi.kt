@@ -91,16 +91,16 @@ internal fun PublishPanel(
     if (measurement.credits.any { it.generatedPrompt != null }) Text(GENERATED_NOTICE, color = Ambar)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         targets.forEach { (name, pkg) ->
-            OutlinedButton(onClick = { shareTo(pkg) }) { Text(name) }
+            SecondaryAction(name, onClick = { shareTo(pkg) })
         }
-        OutlinedButton(onClick = { shareTo(null) }) { Text("Otras apps") }
     }
+    PrimaryAction("Otras apps", onClick = { shareTo(null) }, modifier = Modifier.fillMaxWidth(), mark = false)
     Text("La descripción queda copiada para pegarla al publicar", color = Bruma)
     TextButton(onClick = { editing = true }) { Text("Editar descripción") }
     if (editing) ClipSheet("Descripción", { editing = false }) {
     OutlinedTextField(description, { update(it) }, label = { Text("Descripción para publicar") },
         modifier = Modifier.fillMaxWidth(), minLines = 3, maxLines = 8)
-    if (configured) OutlinedButton(enabled = !busy, onClick = {
+    if (configured) SecondaryAction(enabled = !busy, onClick = {
         scope.launch {
             busy = true
             try {

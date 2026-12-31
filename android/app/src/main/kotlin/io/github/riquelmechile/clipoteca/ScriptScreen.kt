@@ -155,7 +155,7 @@ internal fun ScriptScreen(
             if (settings.titleStyle == "fijo") "Fijos" else "Animados", enabled) {
             saveSettings(settings.copy(titleStyle = if (it == "Fijos") "fijo" else "animado"))
         }
-        OutlinedButton(enabled = enabled, onClick = { more = false; paste() }) { Text("Pegar guion") }
+        SecondaryAction("Pegar guion", enabled, onClick = { more = false; paste() })
         OutlinedButton(onClick = {
             try {
                 val value = Json { encodeDefaults = true }.encodeToString(Script.serializer(), draft.script())
@@ -166,7 +166,7 @@ internal fun ScriptScreen(
         Choice("Motor de voz", VoiceEngine.entries.map { it.label }, voiceEngine.label, enabled) { label ->
             changeVoice(VoiceEngine.entries.first { it.label == label })
         }
-        if (voiceEngine == VoiceEngine.ELEVEN) Text("Voz y modelo configurados en Motores.")
+        if (voiceEngine == VoiceEngine.ELEVEN) Text("Voz y modelo configurados en Ajustes.")
         if (voiceEngine == VoiceEngine.LOCAL) {
             Choice("Voz", listOf("M1", "M2", "M3", "M4", "M5", "F1", "F2", "F3", "F4", "F5"),
                 settings.voice.voice, enabled) {

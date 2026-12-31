@@ -132,7 +132,7 @@ internal fun mediaReadable(context: Context, uri: Uri?): Boolean = uri != null &
 internal fun Choice(label:String,values:List<String>,value:String,enabled:Boolean,onSelect:(String)->Unit){
     var open by remember{mutableStateOf(false)}
     Box{
-        OutlinedButton(enabled=enabled,onClick={open=true}){Text(label+": "+value)}
+        SecondaryAction(label + ": " + value, enabled, onClick = { open = true })
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             values.forEach { v ->
                 DropdownMenuItem(text = { Text(v) }, onClick = { open = false; onSelect(v) })
@@ -215,5 +215,22 @@ internal fun FilmHoles(modifier: Modifier = Modifier, vertical: Boolean = true) 
             drawRoundRect(Marco, Offset(if (vertical) (size.width-w)/2 else center-w/2,
                 if (vertical) center-h/2 else (size.height-h)/2), Size(w,h), CornerRadius(1.6.dp.toPx()))
         }
+    }
+}
+
+@Composable
+internal fun SecondaryAction(onClick: () -> Unit, enabled: Boolean = true, modifier: Modifier = Modifier,
+    content: @Composable RowScope.() -> Unit) {
+    OutlinedButton(onClick = onClick, enabled = enabled, modifier = modifier.heightIn(min = 48.dp),
+        shape = RoundedCornerShape(50), border = BorderStroke(1.dp, Marco),
+        colors = ButtonDefaults.outlinedButtonColors(contentColor = Papel), content = content)
+}
+
+@Composable
+internal fun PrimaryAction(onClick: () -> Unit, enabled: Boolean = true, modifier: Modifier = Modifier,
+    content: @Composable RowScope.() -> Unit) {
+    Button(onClick = onClick, enabled = enabled, modifier = modifier.heightIn(min = 56.dp),
+        shape = RoundedCornerShape(50), colors = ButtonDefaults.buttonColors(containerColor = Ambar, contentColor = Noche)) {
+        ProvideTextStyle(MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold, fontSize = 17.sp)) { content() }
     }
 }

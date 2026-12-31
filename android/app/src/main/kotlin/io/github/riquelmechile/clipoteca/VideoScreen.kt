@@ -43,10 +43,14 @@ internal fun VideoScreen(
 ) {
     val context = LocalContext.current
     var technical by rememberSaveable { mutableStateOf(false) }
+    var showWarnings by rememberSaveable(state.movie?.toString()) { mutableStateOf(false) }
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         ScreenTitle(if (state.running) "Creando video" else if (state.movie != null) "Video listo" else "Video")
         state.error?.let { SelectionContainer { Text(it, color = Coral) } }
         if (state.running) {
+            ClipMark(Modifier.size(96.dp).align(Alignment.CenterHorizontally), armando = true)
+            Text("${(state.progress * 100).toInt()} %", style = MaterialTheme.typography.displaySmall)
+            Text(state.stage.replace(" · ", ", "))
             val stages = listOf("Voz", "Clips", "Montaje", "Guardar")
             val index = when {
                 state.progress >= .98f -> 3
@@ -61,16 +65,15 @@ internal fun VideoScreen(
                 )
             }
             LinearProgressIndicator(progress = { state.progress }, modifier = Modifier.fillMaxWidth(), color = Menta)
-            Text("${(state.progress * 100).toInt()} %")
-            Text(state.stage.replace(" · ", ", "))
-            OutlinedButton(onClick = {
+            SecondaryAction(onClick = {
                 context.startService(Intent(context, RenderService::class.java).setAction("cancel"))
             }) { Text("Cancelar") }
             return@Column
         }
         if (state.movie == null && state.benchmark == null) {
+            ClipMark(Modifier.size(64.dp).align(Alignment.CenterHorizontally))
             Text("Todavía no hay un video")
-            Button(onClick = goToScript) { Text("Ir al guion") }
+            PrimaryAction("Crear uno", canRender, goToScript, Modifier.fillMaxWidth())
             return@Column
         }
         val info: @Composable () -> Unit = {
@@ -80,20 +83,20 @@ internal fun VideoScreen(
                     Text("F1, español, velocidad 1,2")
                     Text("Estado térmico: ${benchmark.thermalStart ?: "N/D"} → ${benchmark.thermalEnd ?: "N/D"}")
                     benchmark.rows.forEach { VoiceRow(it) }
-                    OutlinedButton(onClick = {
+                    SecondaryAction(onClick = {
                         try { shareJson(context, benchmarkJson(benchmark)) }
                         catch (_: Exception) { notice("No se pudo compartir la medición") }
                     }) { Text("Compartir medición de voz") }
                 }
                 state.measurement?.let { m ->
                     Text(RenderStore.lastRequest?.settings?.title ?: settings.title,
-                        style = MaterialTheme.typography.titleLarge)
+                        style = MaterialTheme.typography.headlineLarge)
                     Text("${clockTime(m.duration)}, ${m.aspect}, ${uiDecimal(m.bytes / 1048576.0)} MiB")
                     Text("Guardado en Películas, carpeta Clipoteca", color = Bruma)
                     if (m.credits.any { it.generatedPrompt != null }) Text(GENERATED_NOTICE, color = Ambar)
                     if (m.quality.isNotEmpty()) {
                         Text("Control de calidad: ${m.quality.count { it.passed }} de ${m.quality.size}",
-                            color = if (m.quality.all { it.passed }) Bruma else MaterialTheme.colorScheme.error)
+                            color = Bruma)
                     }
                     state.movie?.let { movie ->
                         PublishPanel(movie, m, engines, { text ->
@@ -104,7 +107,7 @@ internal fun VideoScreen(
                         }, notice)
                         val last = RenderStore.lastRequest
                         if (m.musicEnabled && m.musicKind == "compuesta" && last != null) {
-                            Button(enabled = canRender && last.inputs == inputs && last.settings == settings,
+                            SecondaryAction(enabled = canRender && last.inputs == inputs && last.settings == settings,
                                 onClick = {
                                     val next = last.settings.copy(musicSeed = last.settings.musicSeed + 1)
                                     RenderStore.settings.value = next
@@ -171,7 +174,15 @@ internal fun VideoScreen(
                             launch(original.copy(inputs = next, replaceScene = scene.id))
                         }
                     }
-                    m.warnings.forEach { Text(it, color = Coral) }
+                    if (m.warnings.isNotEmpty()) {
+                        val discarded = m.warnings.count { it.contains("se descartó un clip", ignoreCase = true) }
+                        if (discarded > 0) Text("$discarded clips no sirvieron en este teléfono y se cambiaron por otros.", color = Bruma)
+                        TextButton(onClick = { showWarnings = !showWarnings },
+                            colors = ButtonDefaults.textButtonColors(contentColor = Bruma)) {
+                            Text(if (showWarnings) "Ocultar avisos (${m.warnings.size})" else "Avisos (${m.warnings.size})")
+                        }
+                        if (showWarnings) m.warnings.forEach { Text(it, color = Bruma, style = MaterialTheme.typography.bodySmall) }
+                    }
                     CreditsPanel(m.credits)
                     TextButton(onClick = { technical = !technical }) {
                         Text(if (technical) "Ocultar detalles técnicos" else "Detalles técnicos")
@@ -190,7 +201,7 @@ internal fun VideoScreen(
                     }
                     Text("Escenas con clips reutilizados: ${m.reusedScenes}")
                     if (m.thermalStages.values.any { it >= PowerManager.THERMAL_STATUS_SEVERE }) {
-                        Text("Temperatura severa durante el render", color = MaterialTheme.colorScheme.error)
+                        Text("Temperatura severa durante el render", color = Bruma)
                     }
                     Text("Motor de guion: " + m.scriptEngine)
                     Text("Motor de voz: " + m.voice)
@@ -212,7 +223,7 @@ internal fun VideoScreen(
                     m.warnings.filter { it.startsWith("Voz:") || it.contains("subtítulos sin tiempos reales") }
                         .forEach { Text(it) }
                     m.warnings.filter { it.startsWith("Mezcla:") }.forEach {
-                        Text(it, color = MaterialTheme.colorScheme.error)
+                        Text(it, color = Bruma)
                     }
                     Text("LUFS: "+(m.lufs?.let{uiDecimal(it)}?:"N/D (silencio)")+"; dBTP: "+(m.peakDb?.let{uiDecimal(it)}?:"N/D"))
                     m.seconds.forEach{(label,value)->
@@ -262,7 +273,7 @@ internal fun VideoScreen(
                         }
                     }
                     m.voiceTimings.forEach { VoiceRow(it) }
-                    OutlinedButton(onClick = {
+                    SecondaryAction(onClick = {
                         try { share(context, m) } catch (_: Exception) { notice("No se pudo compartir la medición") }
                     }) { Text("Compartir medición") }
                     }
