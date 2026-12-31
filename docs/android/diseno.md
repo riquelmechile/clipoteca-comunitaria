@@ -21,7 +21,8 @@ Los campos tienen esquinas de 20 dp; botones y chips, píldora; fotogramas, 6 dp
 ## Tipografía
 Cartel se define una vez, con sans-serif-condensed negrita del sistema: displaySmall 44/46 sp,
 headlineLarge 40/42 sp, titleLarge 24/28 sp. Cifra 18/22 sp con números tabulares; el contador
-de duración usa Cartel a 34 sp. Los demás textos usan la sans del sistema.
+de duración usa Cartel a 34 sp. Los demás textos usan la sans del sistema. «Duración» y «Formato»
+del inicio son etiquetas chicas en Bruma, para que la pregunta sea el único texto grande.
 
 ## Marca
 Triángulo de reproducción cortado en tres clips, grilla de 108 unidades:
@@ -51,6 +52,9 @@ cuando está listo y avisos plegables en Bruma. Las miniaturas de escenas usan p
 ## Alcance y verificación
 Sin cambios en búsqueda, render, guion (motor), voz, generador (motor) ni actualizador (motor).
 Sin tema claro, onboarding, nuevas dependencias, fuentes o binarios, ni fusión de Ajustes y Acerca.
-La interfaz conserva los controles existentes; Otras apps es la acción principal de publicación
-porque abre el selector del sistema sin asumir una red social instalada.
+En Video listo la acción principal es «Publicar video», que abre el selector del sistema sin
+asumir una red social instalada; las apps instaladas siguen debajo como atajos («O directo en»).
+Cuando «Crear video» parte desde el inicio, la hoja del guion se cierra sola al lanzar el video;
+el diagnóstico del último guion con Gemini Nano se puede copiar desde los detalles técnicos
+del video.
 Pendiente prueba en teléfono, incluyendo escala de animación, rotación y pantallas plegables.

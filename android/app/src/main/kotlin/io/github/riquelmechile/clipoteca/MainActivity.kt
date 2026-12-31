@@ -224,6 +224,8 @@ private fun App(resumeCount: Int){
                 val request = Request(RenderStore.inputs.value, settings = RenderStore.settings.value, voiceEngine = voiceEngine.name)
                 validateCreateRequest(context, request, RenderStore.inputs.value)
                 chooseVoice(request)
+                // The script is on its way to a video: the sheet would only cover the progress.
+                generate = false
             } catch (e: Exception) {
                 notice = e.message ?: "No se pudo iniciar"
             }

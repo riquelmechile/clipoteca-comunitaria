@@ -90,7 +90,7 @@ internal fun VideoScreen(
                 }
                 state.measurement?.let { m ->
                     Text(RenderStore.lastRequest?.settings?.title ?: settings.title,
-                        style = MaterialTheme.typography.headlineLarge)
+                        style = MaterialTheme.typography.titleLarge)
                     Text("${clockTime(m.duration)}, ${m.aspect}, ${uiDecimal(m.bytes / 1048576.0)} MiB")
                     Text("Guardado en Películas, carpeta Clipoteca", color = Bruma)
                     if (m.credits.any { it.generatedPrompt != null }) Text(GENERATED_NOTICE, color = Ambar)
@@ -204,6 +204,11 @@ internal fun VideoScreen(
                         Text("Temperatura severa durante el render", color = Bruma)
                     }
                     Text("Motor de guion: " + m.scriptEngine)
+                    if (ScriptDiagnostic.last.isNotBlank()) SecondaryAction(onClick = {
+                        context.getSystemService(ClipboardManager::class.java)
+                            ?.setPrimaryClip(ClipData.newPlainText("Diagnóstico del guion", ScriptDiagnostic.last))
+                        notice("Diagnóstico del guion copiado")
+                    }) { Text("Copiar diagnóstico del guion") }
                     Text("Motor de voz: " + m.voice)
                     val mood = when (m.musicGenre) {
                         "ambient" -> "Ambiental"; "lofi" -> "Tranquila"; "epic" -> "Épica"; else -> "Animada"

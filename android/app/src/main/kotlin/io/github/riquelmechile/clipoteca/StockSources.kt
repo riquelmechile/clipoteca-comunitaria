@@ -86,7 +86,7 @@ internal abstract class StockSource(
     open suspend fun hydrate(clip: StockClip): StockClip = clip
 
     suspend fun search(query: String, orientation: String, language: String = SearchTerms.detectLanguage(query)): List<StockClip> = withContext(Dispatchers.IO) {
-        require(!requiresKey || key.isNotBlank()) { "Configura la clave en Motores" }
+        require(!requiresKey || key.isNotBlank()) { "Configura la clave en Ajustes" }
         val normalized = query.trim().take(100)
         if (normalized.isBlank()) return@withContext emptyList()
         cache.mkdirs()
@@ -115,7 +115,7 @@ internal abstract class StockSource(
     }
 
     suspend fun test(): Boolean {
-        require(!requiresKey || key.isNotBlank()) { "Configura la clave en Motores" }
+        require(!requiresKey || key.isNotBlank()) { "Configura la clave en Ajustes" }
         // Explicitly test the current key, not a response cached under an older credential.
         return fetch("naturaleza", "landscape", "es").isNotEmpty()
     }

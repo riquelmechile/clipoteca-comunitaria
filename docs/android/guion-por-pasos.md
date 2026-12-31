@@ -7,6 +7,11 @@ La generación local no solicita JSON: el código arma y valida el guion.
 - Temario en grupos de hasta ocho ideas (160 tokens).
 - Una narración por escena (96 tokens) y después términos visuales en español e inglés (48 tokens).
 - Un reintento para salidas inválidas; si faltan imágenes se usan términos de respaldo. Las narraciones inválidas se omiten.
+- Una narración que cuenta de nuevo una escena anterior se pide otra vez (`ChainedScript.retold`): se considera
+  repetida si tres palabras con contenido seguidas son las mismas, o seis de cada diez de la más corta. La segunda
+  pregunta le muestra al modelo la escena que repitió, no la inmediatamente anterior. Si la segunda respuesta se
+  sigue pareciendo, se usa igual, para no perder la escena. Caso real (31-dic-2026, «cigarro tabaco»): la cuarta
+  escena repitió la primera casi palabra por palabra y las dos buscaron las mismas imágenes.
 - Si hay una excepción con tres escenas completas o más, el borrador conserva esas escenas.
 - La primera llamada espera hasta 60 segundos; las demás, 30. Si el motor sigue ocupado, se espera cinco segundos y se reintenta.
 

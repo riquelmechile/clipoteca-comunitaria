@@ -83,18 +83,21 @@ internal fun PublishPanel(
             if (pkg != null) android.widget.Toast.makeText(context,
                 "Descripción copiada: pégala al publicar", android.widget.Toast.LENGTH_LONG).show()
         } catch (_: Exception) {
-            notice("La aplicación no acepta el video. Prueba Otras apps.")
+            notice("La aplicación no acepta el video. Prueba con Publicar video.")
         }
     }
     var editing by rememberSaveable { mutableStateOf(false) }
-    Text("Publicar en", style = MaterialTheme.typography.titleLarge)
     if (measurement.credits.any { it.generatedPrompt != null }) Text(GENERATED_NOTICE, color = Ambar)
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        targets.forEach { (name, pkg) ->
-            SecondaryAction(name, onClick = { shareTo(pkg) })
+    // The one filled action of the screen opens the system chooser; installed apps follow as shortcuts.
+    PrimaryAction("Publicar video", onClick = { shareTo(null) }, modifier = Modifier.fillMaxWidth(), mark = false)
+    if (targets.isNotEmpty()) {
+        Text("O directo en", color = Bruma, style = MaterialTheme.typography.bodySmall)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            targets.forEach { (name, pkg) ->
+                SecondaryAction(name, onClick = { shareTo(pkg) })
+            }
         }
     }
-    PrimaryAction("Otras apps", onClick = { shareTo(null) }, modifier = Modifier.fillMaxWidth(), mark = false)
     Text("La descripción queda copiada para pegarla al publicar", color = Bruma)
     TextButton(onClick = { editing = true }) { Text("Editar descripción") }
     if (editing) ClipSheet("Descripción", { editing = false }) {

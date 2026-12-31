@@ -372,6 +372,7 @@ private fun CreateStart(
         if (motor == ScriptEngine.NANO) emptyList() else listOf("10 min", "15 min", "30 min")
     LaunchedEffect(motor, duration) { if (duration !in durations) changeDuration("5 min") }
     val ready = enabled && topic.isNotBlank()
+    val label = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold)
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         Column(Modifier.widthIn(max = 560.dp).fillMaxSize()) {
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),
@@ -387,11 +388,11 @@ private fun CreateStart(
                     enabled = enabled, shape = RoundedCornerShape(20.dp),
                     colors = OutlinedTextFieldDefaults.colors(focusedContainerColor = Tinta,
                         unfocusedContainerColor = Tinta, focusedBorderColor = Marco, unfocusedBorderColor = Marco))
-                Text("Duración", style = MaterialTheme.typography.titleLarge)
+                Text("Duración", color = Bruma, style = label)
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     durations.forEach { value -> ChoiceChip(value, duration == value, enabled) { changeDuration(value) } }
                 }
-                Text("Formato", style = MaterialTheme.typography.titleLarge)
+                Text("Formato", color = Bruma, style = label)
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf("Vertical" to "9:16", "Horizontal" to "16:9", "Cuadrado" to "1:1").forEach { (name, aspect) ->
                         ChoiceChip(name, settings.aspect == aspect, enabled) { saveSettings(settings.copy(aspect = aspect)) }
@@ -410,13 +411,14 @@ private fun CreateStart(
                     Text("Tu guion · $count escenas · ${clockTime(total)}", Modifier.weight(1f))
                     Text("Editar", color = Menta)
                 }
-                Text("Sin cuenta, sin créditos y sin marca de agua.", color = Bruma, style = MaterialTheme.typography.bodySmall)
+                Text("La app es gratis, sin cuenta y sin marca de agua.", color = Bruma, style = MaterialTheme.typography.bodySmall)
             }
             Surface(color = TintaAlta) {
                 Column(Modifier.fillMaxWidth().padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    PrimaryAction(if (manual) "Elegir en Ajustes" else "Crear video", ready,
+                    // Without an engine there is nothing to type first: both ways out stay open.
+                    PrimaryAction(if (manual) "Elegir en Ajustes" else "Crear video", if (manual) true else ready,
                         onClick = { if (manual) openSettings() else generate(true, true) }, modifier = Modifier.fillMaxWidth())
-                    TextButton(enabled = ready, onClick = { if (manual) edit() else generate(true, false) },
+                    TextButton(enabled = manual || ready, onClick = { if (manual) edit() else generate(true, false) },
                         colors = ButtonDefaults.textButtonColors(contentColor = Menta)) {
                         Text(if (manual) "Escribir el guion a mano" else "Ver el guion antes")
                     }

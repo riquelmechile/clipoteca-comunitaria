@@ -15,8 +15,17 @@ class ChainedScriptTest {
         "Origen de las montañas", "Ríos de la cordillera", "Fauna del valle", "Bosques de altura",
         "Pueblos de la región", "Clima de invierno", "Caminos de montaña", "Futuro del paisaje",
     )
-    private fun say(i: Int) =
-        "En esta región las personas observan el paisaje y estudian sus cambios durante la temporada número $i."
+    private val narrations = listOf(
+        "Hace millones de años dos placas chocaron y levantaron la roca hasta formar estas cumbres.",
+        "El deshielo baja cada primavera por quebradas angostas y alimenta los ríos del valle central.",
+        "Cóndores, zorros y guanacos comparten las laderas donde casi nunca sube una persona.",
+        "Sobre los dos mil metros crecen lengas torcidas por el viento que resisten la nieve.",
+        "Los arrieros todavía cruzan los pasos con mulas cargadas de queso, charqui y lana.",
+        "En julio la temperatura cae bajo cero y los caminos quedan cerrados durante semanas.",
+        "Un sendero antiguo une los refugios de piedra que levantaron los primeros andinistas.",
+        "Los glaciares retroceden cada década y cambian el caudal que llega a las ciudades.",
+    )
+    private fun say(i: Int) = narrations[i]
     private val images = "es: montaña, río\nen: mountain, river\nzh: 山, 河流\nru: гора, река"
     private fun <T> run(block: suspend () -> T): T {
         var result: Result<T>? = null
@@ -203,6 +212,39 @@ class ChainedScriptTest {
         create(same, diagnostic = kept, topic = "el cigarro tabaco")
         assertEquals("smoke", kept.anchor["en"])
         assertEquals(19, kept.calls)
+    }
+
+    @Test fun sceneThatTellsAnEarlierOneAgainIsAskedOnceMore() {
+        // The first and the fourth scene a small model wrote for «cigarro tabaco» on the test phone.
+        val first = "El humo denso se eleva lentamente, llevando consigo el aroma fuerte y persistente del tabaco antiguo."
+        val second = "El tabaco se convirtió en un símbolo de estatus y sofisticación durante el siglo XIX, " +
+            "marcando una nueva forma de socializar en las grandes ciudades."
+        val third = "El acto de envolverse y encender un cigarro era una ceremonia sutil que marcaba un momento " +
+            "de pausa en la rutina diaria."
+        val fourth = "El humo se elevaba lentamente, llevando consigo el aroma intenso del tabaco que envolvía " +
+            "el silencio de la habitación."
+        assertEquals(0, ChainedScript.retold(fourth, listOf(first, second, third)))
+        assertEquals(-1, ChainedScript.retold(second, listOf(first)))
+        assertEquals(-1, ChainedScript.retold(third, listOf(first, second)))
+        for (i in narrations.indices) assertEquals(-1, ChainedScript.retold(narrations[i], narrations.take(i)), "narración $i")
+
+        val other = "Muchos fumadores dicen que la pausa del cigarro ordena la jornada más que el propio tabaco."
+        val data = mutableListOf<Any>(ideas.take(4).joinToString("\n"),
+            first, images, second, images, third, images, fourth, other, images)
+        val log = ChainDiagnostic()
+        val motor = Fake(data)
+        val script = create(motor, seconds = 30, diagnostic = log, topic = "cigarro tabaco")
+        assertEquals(listOf(first, second, third, other), script.scenes.map { it.say })
+        assertTrue(log.entries.any { it.result == "rechazada: cuenta de nuevo la escena 1" })
+        // The second question shows the scene that was told again, not the one just before.
+        assertTrue(motor.prompts.any { "<anterior>\n$first\n</anterior>" in it && "<idea>\n${ideas[3]}\n</idea>" in it })
+
+        // A second answer that still resembles it is used: the scene is not lost.
+        val again = mutableListOf<Any>(ideas.take(4).joinToString("\n"),
+            first, images, second, images, third, images, fourth, fourth.replace("intenso", "amargo"), images)
+        val kept = ChainDiagnostic()
+        assertEquals(4, create(Fake(again), seconds = 30, diagnostic = kept, topic = "cigarro tabaco").scenes.size)
+        assertTrue(kept.entries.any { it.result == "aceptada: se parece a la escena 1" })
     }
 
     @Test fun outlineLeavesOutIdeasThatSayTheSameAgain() {

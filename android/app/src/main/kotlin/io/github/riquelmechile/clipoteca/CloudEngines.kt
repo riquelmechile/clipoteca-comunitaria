@@ -77,7 +77,7 @@ internal class CloudScript(
 ) : MotorGuionGenerativo {
     override val capabilities = Capabilities(true, false, true)
     private val id = engine.name
-    private val key = settings.key(id).also { require(it.isNotBlank()) { "Configura la clave en Motores" } }
+    private val key = settings.key(id).also { require(it.isNotBlank()) { "Configura la clave en Ajustes" } }
     private val model = settings.get(id, "model")
     private val base = when (engine) {
         ScriptEngine.OPENAI -> secureBase(settings.base())
@@ -107,7 +107,7 @@ internal class CloudScript(
     ): GenerationResponse = GenerationResponse(generateCloud(system, prompt))
 
     private suspend fun generateCloud(system: String, prompt: String): String {
-        require(model.isNotBlank()) { "Selecciona o escribe un modelo en Motores" }
+        require(model.isNotBlank()) { "Selecciona o escribe un modelo en Ajustes" }
         fun messages(vararg items: Pair<String, String>) = buildJsonArray {
             items.forEach { (role, value) -> add(buildJsonObject { put("role", role); put("content", value) }) }
         }
@@ -164,7 +164,7 @@ internal class ElevenVoice(private val settings: EngineSettings) : MotorVoz {
     override val label = "ElevenLabs"
     private val base = "https://api.elevenlabs.io/v1"
     private val headers = mapOf("xi-api-key" to settings.key("ELEVEN").also {
-        require(it.isNotBlank()) { "Configura la clave de ElevenLabs en Motores" }
+        require(it.isNotBlank()) { "Configura la clave de ElevenLabs en Ajustes" }
     })
     private val selectedVoice = settings.get("ELEVEN", "voice")
     private val model = settings.get("ELEVEN", "model")

@@ -382,6 +382,14 @@ private fun CloudCard(
     }
 }
 
+/**
+ * The diagnostic of the last script written with Gemini Nano. The sheet that shows it closes by
+ * itself when the script goes straight to a video, so the video's technical details offer it too.
+ */
+internal object ScriptDiagnostic {
+    var last by mutableStateOf("")
+}
+
 @Composable
 internal fun GenerateDialog(
     settings: EngineSettings,
@@ -460,6 +468,7 @@ internal fun GenerateDialog(
                     diagnostic.warning?.let { appendLine(it) }
                     diagnostic.entries.forEach { appendLine(it.toString()) }
                 }
+                ScriptDiagnostic.last = diagnosticText
             }
             try {
                 if (short) {

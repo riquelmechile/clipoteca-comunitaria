@@ -281,6 +281,38 @@ Resume el tema en una frase de hasta 25 palabras. Conserva nombres propios y fec
         return Regex("\\{(\\w+)\\}").replace(template.trim()) { values[it.groupValues[1]].orEmpty() }
     }
 
+    /**
+     * Which of the [earlier] narrations [narration] tells again, or -1: three of its content words in
+     * a row are the same, or six in ten of the words of the shorter one. A small model writing the
+     * fourth scene of «cigarro tabaco» repeated the first one almost word for word («El humo se
+     * elevaba lentamente, llevando consigo el aroma…»), and both scenes searched the same pictures.
+     */
+    fun retold(narration: String, earlier: List<String>): Int {
+        val words = contentWords(narration)
+        if (words.size < 4) return -1
+        return earlier.indexOfFirst { other ->
+            val seen = contentWords(other)
+            if (seen.size < 4) return@indexOfFirst false
+            val shared = words.toSet().intersect(seen.toSet()).size
+            shared * 10 >= minOf(words.toSet().size, seen.toSet().size) * 6 || commonRun(words, seen) >= 3
+        }
+    }
+
+    /** Length of the longest stretch of words that [a] and [b] have in the same order, side by side. */
+    private fun commonRun(a: List<String>, b: List<String>): Int {
+        var best = 0
+        var row = IntArray(b.size + 1)
+        for (x in a) {
+            val next = IntArray(b.size + 1)
+            for (j in b.indices) if (x == b[j]) {
+                next[j + 1] = row[j] + 1
+                if (next[j + 1] > best) best = next[j + 1]
+            }
+            row = next
+        }
+        return best
+    }
+
     private fun narration(raw: String, previous: String): String? {
         var value = cleanLines(raw).joinToString(" ")
         if (words(value).size > 28) {
@@ -463,20 +495,38 @@ Resume el tema en una frase de hasta 25 palabras. Conserva nombres propios y fec
                 emptyMap()
             }
             var previous = ""
+            // What each accepted scene says, with its number, to catch a scene that tells one again.
+            val told = mutableListOf<Pair<Int, String>>()
             for ((index, idea) in ideas.withIndex()) {
                 currentScene = index + 1
                 next("narración de la escena $currentScene")
                 var say: String? = null
+                // A first answer that tells an earlier scene again is asked once more, showing the
+                // model that scene as what not to repeat. It is kept in case the second is unusable.
+                var spare: String? = null
+                var avoid: String? = null
                 for (attempt in 1..2) {
                     say = call("narración", currentScene, attempt, fill(
                         NARRATION, "topic" to topic, "idea" to idea,
-                        "previous" to previous.ifEmpty { "ninguna: esta escena abre el video" },
+                        "previous" to (avoid ?: previous).ifEmpty { "ninguna: esta escena abre el video" },
                     ), 96, 0.6f) { raw ->
-                        val valid = narration(raw, previous)
-                        valid to if (valid != null) "aceptada" else "rechazada: narración inválida o repetida"
+                        val valid = narration(raw, avoid ?: previous)
+                        val like = if (valid == null) -1 else retold(valid, told.map { it.second })
+                        when {
+                            valid == null -> null to "rechazada: narración inválida o repetida"
+                            like < 0 -> valid to "aceptada"
+                            attempt == 1 -> {
+                                spare = valid
+                                avoid = told[like].second
+                                null to "rechazada: cuenta de nuevo la escena ${told[like].first}"
+                            }
+                            else -> valid to "aceptada: se parece a la escena ${told[like].first}"
+                        }
                     }
                     if (say != null) break
                 }
+                if (say == null) say = spare
+                say?.let { told += currentScene to it }
                 next("imágenes de la escena $currentScene")
                 val spoken = say
                 if (spoken == null) {
