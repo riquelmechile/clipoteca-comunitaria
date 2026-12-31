@@ -16,7 +16,8 @@ interface MotorGuionGenerativo {
 object GenerativeScript {
     const val SYSTEM = "Devuelve JSON con scenes: arreglo de objetos title, say, es, en, zh, ru. " +
         "Título de 2 a 5 palabras, narración en español neutro de 12 a 28 palabras, sin emojis ni marcas. " +
-        "es, en, zh y ru: 1 a 3 términos visuales concretos, en español, inglés, chino simplificado y ruso."
+        "es, en, zh y ru: 1 a 3 términos visuales concretos, en español, inglés, chino simplificado y ruso. " +
+        "avoid opcional: arreglo de frases que no deben aparecer en el clip."
 
     fun count(seconds: Int): Int = (seconds / 7.0).roundToInt().coerceIn(3, AppVideo.MAX_SCENES)
 
@@ -48,7 +49,11 @@ object GenerativeScript {
                 val es = terms("es")
                 val en = terms("en")
                 require(words(title).size >= 2 && words(say).size >= 12 && es.isNotEmpty() && en.isNotEmpty())
-                Scene("pending", "fact", title, say, query = Query(es, en), prompt = title) to
+                val avoid = (obj["avoid"] as? JsonArray).orEmpty().mapNotNull {
+                    (it as? JsonPrimitive)?.takeIf { value -> value.isString }?.content?.trim()
+                        ?.takeIf { value -> value.isNotBlank() && value.length <= 80 }
+                }.distinct().take(12)
+                Scene("pending", "fact", title, say, query = Query(es, en), prompt = title, avoid = avoid) to
                     SearchTerms.expand(mapOf("es" to es, "en" to en, "zh" to terms("zh"), "ru" to terms("ru")))
             }.getOrNull()
         }

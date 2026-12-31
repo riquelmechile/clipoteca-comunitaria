@@ -90,7 +90,7 @@ internal abstract class StockSource(
         val normalized = query.trim().take(100)
         if (normalized.isBlank()) return@withContext emptyList()
         cache.mkdirs()
-        val file = File(cache, hash(name + "\n" + language + "\n" + normalized + "\n" + cacheOrientation(orientation)) + ".json")
+        val file = File(cache, hash("relevance-v1\n" + name + "\n" + language + "\n" + normalized + "\n" + cacheOrientation(orientation)) + ".json")
         val now = System.currentTimeMillis()
         fun fresh() = file.isFile && now - file.lastModified() in 0 until lifetime
         if (fresh() && file.length() <= 4L * 1024 * 1024) {
@@ -148,7 +148,7 @@ internal class PixabaySource(context: Context, key: String) : StockSource(contex
 
 internal data class ResolvedClip(val file: File, val credit: ClipCredit,
     val approximate: Boolean = false, val foundBy: String = "",
-    val inspection: ClipInspection = ClipInspection())
+    val inspection: ClipInspection = ClipInspection(), val relevance: TextRelevance.Evidence? = null)
 
 internal class ClipPool(private val context: Context, settings: EngineSettings,
     private val convertHls: suspend (File, File, VideoFormat) -> Unit,
@@ -185,6 +185,10 @@ internal class ClipPool(private val context: Context, settings: EngineSettings,
     var rejectedByText = 0
         private set
     private var replacing = false
+    private val avoidedKeys = mutableSetOf<String>()
+    val rejectedByAvoid get() = avoidedKeys.size
+    val relatedTermsUsed = linkedSetOf<String>()
+    private var relatedPlan: Map<String, List<String>>? = null
     var rejectedBlack = 0
         private set
     var rejectedFrozen = 0
@@ -200,6 +204,9 @@ internal class ClipPool(private val context: Context, settings: EngineSettings,
         attemptedSteps.clear()
         candidatesSeen = 0
         rejectedByText = 0
+        avoidedKeys.clear()
+        relatedTermsUsed.clear()
+        relatedPlan = null
         rejectedBlack = 0
         rejectedFrozen = 0
         rejectedRepeated = 0
@@ -218,21 +225,43 @@ internal class ClipPool(private val context: Context, settings: EngineSettings,
         previous: ResolvedClip?,
         excluded: Set<String> = emptySet(),
         otherImages: List<ClipInspection> = emptyList(),
+        avoid: List<String> = emptyList(),
+        suppliedRelated: Related? = null,
     ): ResolvedClip = withContext(Dispatchers.IO) {
         val minimum = minOf(100L, remaining)
         val orientation = StockClips.orientation(format)
         val searchDeadline = deadline - 15_000
         fun now() = android.os.SystemClock.elapsedRealtime()
-        data class Option(val credit: ClipCredit, val text: String, val foundBy: String,
-            val seconds: Double, val load: suspend (Long) -> File?)
+        data class Option(
+            val credit: ClipCredit, val foundBy: String, val seconds: Double,
+            val relevance: TextRelevance.Evidence, val bank: String? = null,
+            val load: suspend (Long) -> File?,
+        )
+        val primary = terms.values.flatten()
         val approximate = linkedMapOf<String, Option>()
         val repeated = linkedMapOf<String, Option>()
+        val avoided = linkedMapOf<String, Option>()
+        val rank = Comparator<Option> { left, right ->
+            TextRelevance.order.compare(left.relevance, right.relevance)
+        }
+
+        fun evidence(title: String, origin: String, text: String, description: String, related: String?) =
+            TextRelevance.evaluate(
+                if (related == null) primary else primary + related, avoid, title, origin, text,
+                listOfNotNull(related), description,
+            ).let { result ->
+                if (related == null) result else result.copy(sufficient =
+                    TextRelevance.relatedMatch(listOf(related), title, origin, description) != null)
+            }
         val attempted = mutableSetOf<Pair<String, Long>>()
 
         var fallback: ResolvedClip? = null
 
         fun accepted(clip: ResolvedClip): ResolvedClip {
             used.add(clip.credit.key)
+            if (clip.relevance?.avoided?.isNotEmpty() == true) {
+                warnings += "Escena $scene: el clip contiene algo que pediste evitar"
+            }
             if (clip.inspection.bad) warnings += "Escena $scene: clip aceptado con aviso de imagen"
             if (!clip.inspection.reviewed) warnings += "Escena $scene: clip sin revisar"
             if (fallback?.file == clip.file) fallback = null
@@ -269,9 +298,15 @@ internal class ClipPool(private val context: Context, settings: EngineSettings,
             for (size in listOf(remaining, minimum).distinct()) {
                 if (now() >= deadline || (option.seconds > 0 && option.seconds * 1000 < size)) continue
                 if (!attempted.add(option.credit.key to size)) continue
+                if (option.bank != null && option.relevance.sufficient) {
+                    val seen = candidatesByBank.getOrPut(option.bank) { mutableSetOf() }
+                    if (option.credit.key !in seen && seen.size >= (if (replacing) 12 else 4)) continue
+                    seen.add(option.credit.key)
+                }
                 val local = option.load(size) ?: continue
                 val selected = try {
-                    ResolvedClip(local, option.credit, isApproximate, option.foundBy, inspect(local, option.credit))
+                    ResolvedClip(local, option.credit, isApproximate, option.foundBy,
+                        inspect(local, option.credit), option.relevance)
                 } catch (e: CancellationException) {
                     local.delete()
                     throw e
@@ -286,10 +321,18 @@ internal class ClipPool(private val context: Context, settings: EngineSettings,
         suspend fun consider(option: Option): ResolvedClip? {
             candidatesSeen++
             if (!RenderReuse.allowed(option.credit, excluded)) return null
-            val match = SearchTerms.matches(terms, option.text)
+            val match = option.relevance.sufficient
             if (!match) rejectedByText++
+            if (!match && option.foundBy.endsWith(" · término relacionado")) return null
+            if (option.credit.key in used && replacing) return null
+            if (option.relevance.avoided.isNotEmpty()) {
+                avoidedKeys.add(option.credit.key)
+                val old = avoided[option.credit.key]
+                if (old == null || rank.compare(option, old) < 0) avoided[option.credit.key] = option
+                return null
+            }
             if (option.credit.key in used) {
-                if (!replacing) repeated.putIfAbsent(option.credit.key, option)
+                repeated.putIfAbsent(option.credit.key, option)
                 return null
             }
             if (!match) {
@@ -346,85 +389,120 @@ internal class ClipPool(private val context: Context, settings: EngineSettings,
         try {
         val libraryName = "Biblioteca de Clipoteca"
         val sources = (if (mode == ClipMode.BANKS) emptyList() else listOf(libraryName)) + banks.map { it.name }
-        val plan = SearchTerms.plan(sources, terms).filter {
+        fun plan(values: Map<String, List<String>>) = SearchTerms.plan(sources, values).filter {
             it.source != libraryName || it.language in listOf("es", "en")
         }
-        for (step in plan) {
-            if (now() >= searchDeadline) break
-            val foundBy = step.source + " con «" + step.term + "» (" + step.language + ")"
-            attemptedSteps += foundBy
-            progress(step.source)
-            try {
-                if (step.source == libraryName) {
-                    for (clip in library.search(step.term).sortedByDescending { it.pixels }) {
-                        if (clip.id in excluded) continue
-                        val option = Option(clip.credit, clip.text, foundBy, clip.duration) { size ->
-                            var local: File? = null
-                            try {
-                                val cached = library.download(clip, size)
-                                val target = File.createTempFile("library-", ".mp4", dir)
-                                local = target
-                                cached.copyTo(target, overwrite = true)
-                                target
-                            } catch (e: CancellationException) {
-                                local?.delete()
-                                throw e
-                            } catch (_: Exception) {
-                                local?.delete()
-                                null
+        suspend fun search(steps: List<SearchTerms.Step>, related: Boolean): ResolvedClip? {
+            for (step in steps) {
+                if (now() >= searchDeadline) break
+                val foundBy = step.source + " con «" + step.term + "» (" + step.language + ")" +
+                    if (related) " · término relacionado" else ""
+                val relatedTerm = step.term.takeIf { related }
+                if (related) relatedTermsUsed.add(step.term)
+                attemptedSteps += foundBy
+                progress(step.source)
+                try {
+                    if (step.source == libraryName) {
+                        val options = library.search(step.term).sortedByDescending { it.pixels }
+                            .filter { it.id !in excluded }.map { clip ->
+                            Option(clip.credit, foundBy, clip.duration,
+                                evidence(clip.title, clip.originText, clip.text, clip.description, relatedTerm)) { size ->
+                                var local: File? = null
+                                try {
+                                    val cached = library.download(clip, size)
+                                    val target = File.createTempFile("library-", ".mp4", dir)
+                                    local = target
+                                    cached.copyTo(target, overwrite = true)
+                                    target
+                                } catch (e: CancellationException) {
+                                    local?.delete()
+                                    throw e
+                                } catch (_: Exception) {
+                                    local?.delete()
+                                    null
+                                }
                             }
                         }
-                        consider(option)?.let { return@withContext it }
-                    }
-                } else {
-                    val bank = banks.first { it.name == step.source }
-                    val seen = candidatesByBank.getOrPut(bank.name) { mutableSetOf() }
-                    val directions = if (bank is PexelsSource && orientation == "portrait") {
-                        listOf("portrait", "landscape")
-                    } else listOf(orientation)
-                    for (direction in directions) {
-                        if (now() >= searchDeadline) break
-                        val detail = if (direction != orientation) "$foundBy · horizontal" else foundBy
-                        if (direction != orientation) attemptedSteps += detail
-                        val key = listOf(bank.name, step.language, step.term, bank.cacheOrientation(direction))
-                        val candidates = memory[key] ?: bank.search(step.term, direction, step.language)
-                            .also { memory[key] = it }
-                        for (candidate in candidates) {
-                            if (!RenderReuse.allowed(candidate.credit, excluded)) continue
-                            if (replacing && candidate.credit.key in used) continue
-                            // Cap fresh download attempts, not discovery of text matches in later languages.
-                            val match = SearchTerms.matches(terms, candidate.text)
-                            if (match && candidate.credit.key !in seen && seen.size >= (if (replacing) 12 else 4))
-                                continue
-                            if (match) seen.add(candidate.credit.key)
-                            val option = Option(candidate.credit, candidate.text, detail, candidate.seconds) { size ->
-                                loadBank(bank, candidate, direction, size)
+                        for (option in options.sortedWith(rank)) {
+                            consider(option)?.let { return it }
+                        }
+                    } else {
+                        val bank = banks.first { it.name == step.source }
+                        val directions = if (bank is PexelsSource && orientation == "portrait") {
+                            listOf("portrait", "landscape")
+                        } else listOf(orientation)
+                        for (direction in directions) {
+                            if (now() >= searchDeadline) break
+                            val detail = if (direction != orientation) "$foundBy · horizontal" else foundBy
+                            if (direction != orientation) attemptedSteps += detail
+                            val key = listOf(bank.name, step.language, step.term, bank.cacheOrientation(direction))
+                            val candidates = memory[key] ?: bank.search(step.term, direction, step.language)
+                                .also { memory[key] = it }
+                            val options = candidates.map { candidate ->
+                                Option(candidate.credit, detail, candidate.seconds,
+                                    evidence(candidate.title, candidate.originText,
+                                        candidate.text + " " + candidate.credit.author, candidate.description, relatedTerm),
+                                    bank.name) { size ->
+                                    loadBank(bank, candidate, direction, size)
+                                }
                             }
-                            consider(option)?.let { return@withContext it }
+                            for (option in options.sortedWith(rank)) {
+                                consider(option)?.let { return it }
+                            }
                         }
                     }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: StockError) {
+                    warnings += step.source + ": " + e.message.orEmpty()
+                } catch (_: Exception) {
+                    warnings += step.source + ": respuesta inválida o sin red"
                 }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: StockError) {
-                warnings += step.source + ": " + e.message.orEmpty()
-            } catch (_: Exception) {
-                warnings += step.source + ": respuesta inválida o sin red"
             }
+            return null
         }
-        for (option in approximate.values.sortedByDescending { it.seconds >= remaining / 1000.0 }) {
+        search(plan(terms.mapValues { it.value.take(3) }), false)?.let { return@withContext it }
+        if (now() < searchDeadline && sources.isNotEmpty()) {
+            val related = relatedPlan ?: run {
+                val values = if (suppliedRelated != null) {
+                    mapOf("en" to suppliedRelated.en, "es" to suppliedRelated.es)
+                } else if (!metered) {
+                    RelatedLookup.find(context, terms["en"]?.firstOrNull().orEmpty(), searchDeadline)
+                } else emptyMap()
+                val allowed = TextRelevance.filterRelated(values.values.flatten(), primary)
+                    .map(TextRelevance::fold).toSet()
+                val emitted = mutableSetOf<String>()
+                values.mapValues { (_, list) -> list.map(String::trim)
+                    .filter { TextRelevance.fold(it) in allowed && emitted.add(TextRelevance.fold(it)) } }
+                    .also { relatedPlan = it }
+            }
+            search(plan(related), true)?.let { return@withContext it }
+        }
+        for (option in approximate.values.sortedWith(rank)) {
             if (option.credit.key !in used) choose(option, true)?.let { return@withContext it }
         }
         if (!replacing) {
-            if (previous != null && RenderReuse.allowed(previous.credit, excluded) &&
+            if (previous != null && previous.relevance?.avoided.orEmpty().isEmpty() &&
+                RenderReuse.allowed(previous.credit, excluded) &&
                 previous.file.isFile && durationMs(previous.file) >= minimum) {
                 val checked = previous.copy(inspection = inspect(previous.file, previous.credit))
                 if (!reject(checked.inspection)) return@withContext accepted(checked)
                 if (imageRejects >= 6 || fallback == null) return@withContext accepted(checked)
             }
-            for (option in repeated.values) {
-                choose(option, !SearchTerms.matches(terms, option.text))?.let { return@withContext it }
+            for (option in repeated.values.sortedWith(rank)) {
+                choose(option, !option.relevance.sufficient)?.let { return@withContext it }
             }
+        }
+        fallback?.let { return@withContext accepted(it) }
+        for (option in avoided.values.sortedWith(rank)) {
+            if (!replacing || option.credit.key !in used) {
+                choose(option, !option.relevance.sufficient)?.let { return@withContext it }
+            }
+        }
+        if (!replacing && previous != null && previous.relevance?.avoided.orEmpty().isNotEmpty() &&
+            RenderReuse.allowed(previous.credit, excluded) && previous.file.isFile &&
+            durationMs(previous.file) >= minimum) {
+            return@withContext accepted(previous.copy(inspection = inspect(previous.file, previous.credit)))
         }
         fallback?.let { return@withContext accepted(it) }
         if (replacing) throw StockError(

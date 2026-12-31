@@ -320,3 +320,12 @@ fun clipText(row: JsonObject): String = clipText(*listOf(
     "title", "name", "description", "desc", "tags", "keywords", "subject", "shotlist", "scopeAndContentNote",
     "titleStatement", "dcDescription", "dcSubject",
 ).map { row[it] }.toTypedArray())
+
+/** Distinguish title/source evidence from general searchable metadata. */
+fun clipTitle(row: JsonObject): String = clipText(
+    *listOf("title", "name", "titleStatement", "dcTitle").map { row[it] }.toTypedArray(),
+)
+
+fun clipDescription(row: JsonObject): String = clipText(
+    *listOf("description", "desc", "scopeAndContentNote", "dcDescription").map { row[it] }.toTypedArray(),
+)

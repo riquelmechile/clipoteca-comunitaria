@@ -325,6 +325,13 @@ private fun SceneEditor(
                 query = Query(listOf(it.take(80)), listOf(it.take(80))), prompt = it.take(200),
             )))
         }, label = { Text("Buscar clip") }, enabled = enabled, modifier = Modifier.fillMaxWidth())
+        var avoidText by rememberSaveable(input.scene.id) { mutableStateOf(input.scene.avoid.joinToString(", ")) }
+        OutlinedTextField(avoidText, { value ->
+            avoidText = value.take(1000)
+            update(input.copy(scene = input.scene.copy(avoid = avoidText.split(',')
+                .map(String::trim).filter(String::isNotBlank).distinct())))
+        }, label = { Text("Evitar") }, supportingText = { Text("Frases separadas por coma") },
+            enabled = enabled, modifier = Modifier.fillMaxWidth())
     } else {
         OutlinedButton(enabled = enabled, onClick = {
             val type = if (input.source == Source.FOTO) ActivityResultContracts.PickVisualMedia.ImageOnly

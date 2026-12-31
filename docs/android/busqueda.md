@@ -4,7 +4,22 @@ Los términos se buscan en español, inglés, chino simplificado y ruso. Para tr
 curado; el motor local puede solicitar una traducción corta adicional. Los términos nuevos de escenas manuales no se
 traducen con IA.
 
-Las fuentes activas reciben turnos por rondas, con prioridad por idioma. La compuerta compara las palabras de búsqueda
-con títulos, descripciones y etiquetas propios del clip, no con la consulta devuelta por un buscador.
-Un clip aproximado no pasó esa compuerta y se usa solo cuando no se encuentra uno fresco que coincida.
-Al cambiar un clip no se admiten los clips ya presentes ni los descartados. No se incluye la compuerta visual CLIP.
+Las fuentes activas reciben turnos por rondas, con prioridad por idioma y hasta tres términos por idioma.
+Se comparan metadatos reales, nunca la consulta devuelta por el buscador. Se ordena cada ronda primero por ausencia de
+frases de «Evitar», después por coincidencia suficiente en título u origen y por puntaje descendente (orden estable).
+Una consulta de una o dos palabras requiere una coincidencia; de tres o más, dos. Se admiten plurales simples y
+contención para chino. Cada palabra distinta de cuatro letras o más aporta 0,5; en chino se admiten palabras cortas.
+Cada frase de «Evitar» resta seis puntos. Los clips con esas frases se reservan para el final y generan un aviso
+si se usan. Los clips aproximados quedan como reserva cuando no hay coincidencia suficiente.
+
+«Evitar» admite frases separadas por comas, se guarda con el guion y forma parte de la clave visual por escena.
+Al cambiar un clip no se admiten clips ya presentes ni descartados. Se conservan los plazos y límites de descarga.
+
+Si no se encuentra un clip con coincidencia suficiente y queda tiempo, se usan los términos relacionados del guion o
+se consulta Wikidata una vez por escena (búsqueda de entidad y lectura de etiquetas y alias; hasta dos peticiones HTTP).
+La consulta usa el primer término inglés, comparte la regla de red medida de las fuentes y la caché de 24 horas.
+Se filtran fechas, términos repetidos, cortos y no filmables; se prueban hasta cuatro términos relacionados.
+Los detalles técnicos y el JSON incluyen puntajes y palabras por clip, descartes por evitar y términos relacionados.
+
+No se portaron los nombres propios/alias geográficos de place_names, las categorías de Commons, lugares y jerarquías,
+verificación cruzada, clases de Wikidata ni concurrencia por host de related.py. Tampoco la compuerta visual CLIP.

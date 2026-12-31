@@ -4,7 +4,11 @@ import java.security.MessageDigest
 import kotlinx.serialization.Serializable
 
 @Serializable
-data class SceneClip(val credit: ClipCredit, val startMs: Long, val durationMs: Long)
+data class SceneClip(
+    val credit: ClipCredit, val startMs: Long, val durationMs: Long,
+    val textScore: Double? = null, val matchedWords: List<String> = emptyList(),
+    val avoidedPhrases: List<String> = emptyList(),
+)
 
 @Serializable
 data class SceneResult(
@@ -24,6 +28,8 @@ data class SceneResult(
     val rejectedBlack: Int = 0,
     val rejectedFrozen: Int = 0,
     val rejectedRepeated: Int = 0,
+    val rejectedByAvoid: Int = 0,
+    val relatedTermsUsed: List<String> = emptyList(),
 )
 
 object RenderReuse {

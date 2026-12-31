@@ -633,8 +633,9 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
                         val selected = try {
                             pool.resolve(
                                 terms, remaining, used, format, dir,
-                                input.scene.title.ifBlank { input.scene.id }, previous,
-                                input.excluded + unusable, images.values.flatten()
+                                (i + 1).toString(), previous,
+                                input.excluded + unusable, images.values.flatten(),
+                                input.scene.avoid, input.scene.query?.related,
                             )
                         } catch (e: StockError) {
                             val failure = failedPrepare ?: throw e
@@ -762,7 +763,9 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
                         .setEffects(Effects(emptyList(), listOf(overlay))).build()
                     val credit = previous?.credit
                     if (credit != null) sceneClips += SceneClip(credit,
-                        (cut.start * 1000).roundToLong() + offsetMs, ms)
+                        (cut.start * 1000).roundToLong() + offsetMs, ms,
+                        previous?.relevance?.score, previous?.relevance?.matched.orEmpty(),
+                        previous?.relevance?.avoided.orEmpty())
                     prepared += CachedPart(input.scene.id, intermediate.name, offsetMs, ms, begin,
                         credit?.key ?: input.uri.toString(), format.aspect)
                     offsetMs += ms
@@ -773,7 +776,8 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
                 sceneResults += SceneResult(input.scene.id, input.scene.title, (cut.start * 1000).roundToLong(),
                     lengthMs, input.source == Source.BIBLIOTECA, sceneClips, approximate, foundBy.joinToString("; "),
                     terms, pool.attemptedSteps.toList(), pool.candidatesSeen, pool.rejectedByText,
-                    inspections, pool.rejectedBlack, pool.rejectedFrozen, pool.rejectedRepeated)
+                    inspections, pool.rejectedBlack, pool.rejectedFrozen, pool.rejectedRepeated,
+                    pool.rejectedByAvoid, pool.relatedTermsUsed.toList())
                 if (reused) reusedScenes++
             }
 

@@ -209,6 +209,16 @@ internal fun VideoScreen(
                         scene.terms.forEach { (lang, terms) -> Text("$lang: ${terms.joinToString(", ")}") }
                         Text("Candidatos: ${scene.candidatesSeen}; rechazados por texto: ${scene.rejectedByText}")
                         Text("Encontrado por: ${scene.foundBy.ifBlank { "N/D" }}")
+                        Text("Descartados por evitar: " + scene.rejectedByAvoid)
+                        if (scene.relatedTermsUsed.isNotEmpty()) {
+                            Text("Términos relacionados: " + scene.relatedTermsUsed.joinToString(", "))
+                        }
+                        scene.clips.forEach { clip ->
+                            clip.textScore?.let { score ->
+                                Text("Puntaje: " + uiDecimal(score) + " · Coincide con: " +
+                                    clip.matchedWords.joinToString(", ").ifBlank { "N/D" })
+                            }
+                        }
                         scene.attemptedSteps.forEach { Text(it) }
                         val samples = scene.inspections.sumOf { it.samples }
                         val unchecked = scene.inspections.count { !it.reviewed }

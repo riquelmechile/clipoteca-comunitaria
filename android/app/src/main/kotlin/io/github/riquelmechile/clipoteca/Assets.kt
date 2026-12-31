@@ -93,6 +93,9 @@ internal data class LibraryClip(
     val sha: String,
     val credit: ClipCredit,
     val text: String = "",
+    val title: String = "",
+    val originText: String = "",
+    val description: String = "",
 )
 
 class Library(private val context: Context) : FuenteClips {
@@ -143,7 +146,12 @@ class Library(private val context: Context) : FuenteClips {
                             ?.contentOrNull.orEmpty()
                     ),
                     clipText(clip["title"], clip["description"], clip["tags"],
-                        (clip["source"] as? JsonObject)?.get("source_title"))
+                        (clip["source"] as? JsonObject)?.get("source_title")),
+                    title = clipTitle(clip),
+                    originText = (clip["source"] as? JsonObject)?.let { source ->
+                        clipText(source["source_title"], source["commons_category"], source["commons_place_aliases"])
+                    }.orEmpty(),
+                    description = clipDescription(clip),
                 )
             }.getOrNull()
         }.also { searches[query] = it }
