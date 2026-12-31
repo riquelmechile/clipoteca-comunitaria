@@ -58,6 +58,18 @@ val fetchSherpa = tasks.register("fetchSherpa") {
     }
 }
 
+// Qualcomm's QNN headers and HTP runtime libraries for the on-device generator. They are not
+// stored in the repository: tools/fetch_qnn.py reads them out of the vendor's public SDK archive,
+// checks them against pinned SHA-256 digests and leaves them under the build directory.
+val qnnDir = layout.buildDirectory.dir("qnn")
+val fetchQnn = tasks.register<Exec>("fetchQnn") {
+    val script = rootProject.file("tools/fetch_qnn.py")
+    inputs.file(script)
+    outputs.dir(qnnDir)
+    commandLine("python3", "-I", script.absolutePath, qnnDir.get().asFile.absolutePath)
+}
+tasks.named("preBuild") { dependsOn(fetchQnn) }
+
 val buildNumberText = providers.gradleProperty("versionCode")
     .orElse(providers.environmentVariable("GITHUB_RUN_NUMBER"))
     .orElse("1").get()
@@ -85,8 +97,32 @@ android {
         versionName = buildName
         buildConfigField("String", "UPDATES_URL", "\"" + updatesBase + "\"")
         ndk { abiFilters += "arm64-v8a" }
+        externalNativeBuild {
+            cmake {
+                arguments += listOf(
+                    "-DANDROID_STL=c++_static",
+                    "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON",
+                    "-DQNN_INCLUDE=" + qnnDir.get().asFile.resolve("include").absolutePath,
+                )
+            }
+        }
     }
+    ndkVersion = "27.2.12479018"
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.22.1"
+        }
+    }
+    // A plain path: the files appear when fetchQnn runs, which every build does before preBuild.
+    sourceSets["main"].jniLibs.directories.add(qnnDir.get().asFile.resolve("jniLibs").absolutePath)
     packaging {
+        // The generator opens the QNN libraries by path and hands their folder to the NPU, so
+        // native libraries have to be real files on disk instead of pages inside the APK.
+        jniLibs.useLegacyPackaging = true
+        // Building native code brings the NDK, and with it the packager would start rewriting
+        // the libraries that arrive already built. They ship exactly as their vendors made them.
+        jniLibs.keepDebugSymbols += setOf("**/libQnn*.so", "**/libonnxruntime*.so", "**/libsherpa-onnx-jni.so")
         jniLibs.pickFirsts += "**/libonnxruntime.so"
         jniLibs.excludes += setOf("**/libsherpa-onnx-c-api.so", "**/libsherpa-onnx-cxx-api.so")
     }

@@ -16,7 +16,12 @@
         <package android:name="com.twitter.android"/>
         <package android:name="com.whatsapp"/>
     </queries>
-    <application android:label="Clipoteca" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher" android:theme="@style/ClipotecaWindow" android:allowBackup="false" android:usesCleartextTraffic="false">
+    <application android:label="Clipoteca" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher" android:theme="@style/ClipotecaWindow" android:allowBackup="false" android:usesCleartextTraffic="false" android:largeHeap="true">
+        <!-- The generator reaches the Hexagon NPU through these vendor libraries. From Android 12
+             an app has to name them or the linker hides them. Not required: on other phones
+             the generator is simply not offered. -->
+        <uses-native-library android:name="libcdsprpc.so" android:required="false"/>
+        <uses-native-library android:name="libadsprpc.so" android:required="false"/>
         <activity android:name=".MainActivity" android:exported="true"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden">
             <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>

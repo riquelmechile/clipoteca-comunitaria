@@ -8,7 +8,10 @@ el motor usado; el silencio no proporciona métricas de síntesis TTS.
 
 ## Compilar
 
-JDK 17, SDK Android platform 36, build tools 37.0.0, curl y sha256sum.
+JDK 17, SDK Android platform 36, build tools 37.0.0, curl, sha256sum y python3.
+El generador en el teléfono suma código nativo: NDK 27.2.12479018 y CMake 3.22.1 (Gradle los
+instala si faltan) y cuatro bibliotecas de Qualcomm que se bajan al compilar, con SHA-256 fijado.
+Ver docs/android/generador.md.
 
 ```sh
 cd android
