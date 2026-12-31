@@ -23,7 +23,7 @@ import kotlin.math.*
 
 @androidx.annotation.OptIn(UnstableApi::class)
 private class SceneOverlay(
-    private val cut: Cut, private val offset: Double, aspect: String,
+    private val cut: Cut, aspect: String,
     private val beat: Double, private val last: Boolean, private val animated: Boolean,
 ) : CanvasOverlay(true) {
     private val layout = SceneComposition.layout(aspect)
@@ -149,7 +149,10 @@ private class SceneOverlay(
 
     override fun onDraw(canvas: Canvas, presentationTimeUs: Long) {
         canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
-        val t = presentationTimeUs / 1e6 + offset
+        // Media3 hands the effects of every item in a sequence the time of the whole video, not of
+        // the item: each item's frames are offset by the items before it (VideoEncoderGraphInput).
+        // Counting from zero here left every scene after the first without title or captions.
+        val t = presentationTimeUs / 1e6 - cut.start
         canvas.save()
         canvas.scale(canvas.width / layout.width.toFloat(), canvas.height / layout.height.toFloat())
         canvas.drawRect(0f, 0f, layout.width.toFloat(), layout.height.toFloat(), scrim)
@@ -610,7 +613,7 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
                     for (part in priorParts) {
                         val intermediate = File(dir, part.name)
                         withContext(Dispatchers.IO) { File(cached.dir, part.name).copyTo(intermediate) }
-                        val overlay = OverlayEffect(listOf(SceneOverlay(cut, part.offsetMs / 1000.0, format.aspect,
+                        val overlay = OverlayEffect(listOf(SceneOverlay(cut, format.aspect,
                         60.0 / script.music.bpm, i == cuts.lastIndex, req.settings.titleStyle == "animado")))
                         video += EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(intermediate)))
                             .setRemoveAudio(true).setFrameRate(30)
@@ -760,7 +763,7 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
                         continue
                     }
                     if (image) path?.delete()
-                    val overlay = OverlayEffect(listOf(SceneOverlay(cut, offsetMs / 1000.0, format.aspect,
+                    val overlay = OverlayEffect(listOf(SceneOverlay(cut, format.aspect,
                         60.0 / script.music.bpm, i == cuts.lastIndex, req.settings.titleStyle == "animado")))
                     video += EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(intermediate)))
                         .setRemoveAudio(true).setFrameRate(30)
