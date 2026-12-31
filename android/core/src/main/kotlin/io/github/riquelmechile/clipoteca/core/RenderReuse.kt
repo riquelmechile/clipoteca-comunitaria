@@ -54,4 +54,13 @@ object RenderReuse {
 
     fun archiveStart(durationMs: Long, remaining: Long): Long =
         if (durationMs > 60_000 && durationMs > remaining * 3) durationMs / 5 else 0
+
+    /** Longest stretch a file without a seek index is read and thrown away before its segment. */
+    const val UNSEEKABLE_PREROLL_MS = 30_000L
+
+    /**
+     * Start of the segment for a file that cannot be seeked: everything before it has to be read and
+     * decoded, so a start far into the file is brought back to [UNSEEKABLE_PREROLL_MS].
+     */
+    fun unseekableStart(startMs: Long): Long = startMs.coerceIn(0L, UNSEEKABLE_PREROLL_MS)
 }

@@ -20,4 +20,11 @@ class RenderReuseTest {
         assertEquals(20_000L, RenderReuse.archiveStart(100_000, 10_000))
         assertEquals(0L, RenderReuse.archiveStart(100_000, 40_000))
     }
+
+    @Test fun fileWithoutSeekIndexStartsNearItsBeginning() {
+        assertEquals(0L, RenderReuse.unseekableStart(0))
+        assertEquals(12_000L, RenderReuse.unseekableStart(12_000))
+        assertEquals(RenderReuse.UNSEEKABLE_PREROLL_MS, RenderReuse.unseekableStart(163_000))
+        assertEquals(0L, RenderReuse.unseekableStart(-5))
+    }
 }

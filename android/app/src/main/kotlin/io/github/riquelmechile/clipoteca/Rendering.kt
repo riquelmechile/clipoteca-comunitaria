@@ -10,6 +10,7 @@ import androidx.core.content.FileProvider
 import androidx.media3.common.*
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.*
+import androidx.media3.exoplayer.source.ClippingMediaSource
 import androidx.media3.transformer.*
 import io.github.riquelmechile.clipoteca.core.*
 import kotlinx.coroutines.*
@@ -198,6 +199,13 @@ internal class RenderFailure(message: String, cause: Throwable) : Exception(mess
 
 /** Class, export error code and message of a failure and of its first causes, for the user to report. */
 @androidx.annotation.OptIn(UnstableApi::class)
+/** Whether [error] is Media3 refusing to cut a file that has no seek index anywhere but at its start. */
+internal fun notSeekableToStart(error: Throwable): Boolean =
+    generateSequence(error) { it.cause }.take(8).any {
+        it is ClippingMediaSource.IllegalClippingException &&
+            it.reason == ClippingMediaSource.IllegalClippingException.REASON_NOT_SEEKABLE_TO_START
+    }
+
 internal fun failureDetail(error: Throwable): String {
     val parts = mutableListOf<String>()
     var current: Throwable? = error
@@ -672,7 +680,6 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
                     } else 0L
                     val mediaUri = if (input.source == Source.VIDEO) requireNotNull(input.uri)
                     else Uri.fromFile(requireNotNull(path))
-                    val media = MediaItem.Builder().setUri(mediaUri)
                     val ms = if (image) remaining else {
                         val available = withContext(Dispatchers.IO) {
                             try {
@@ -707,9 +714,6 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
                         }
                     }
                     inspections += inspection
-                    if (image) media.setImageDurationMs(ms)
-                    else media.setClippingConfiguration(MediaItem.ClippingConfiguration.Builder()
-                        .setStartPositionMs(begin).setEndPositionMs(begin + ms).build())
                     val effects = mutableListOf<Effect>()
                     if (image || offsetMs == 0L) effects += object : MatrixTransformation {
                         override fun getMatrix(presentationTimeUs: Long): Matrix {
@@ -725,13 +729,37 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
                     effects += Presentation.createForWidthAndHeight(
                         format.width, format.height, Presentation.LAYOUT_SCALE_TO_FIT_WITH_CROP
                     )
-                    val edited = EditedMediaItem.Builder(media.build()).setRemoveAudio(true).setFrameRate(30)
-                        .setEffects(Effects(emptyList(), effects))
-                    if (image) edited.setDurationUs(ms * 1000)
                     val intermediate = File(dir, "prepared-$i-$offsetMs.mp4")
-                    val sequence = EditedMediaItemSequence.withVideoFrom(listOf(edited.build()))
-                    try {
+                    var start = begin
+                    suspend fun prepare(unseekable: Boolean) {
+                        val media = MediaItem.Builder().setUri(mediaUri)
+                        if (image) media.setImageDurationMs(ms)
+                        else media.setClippingConfiguration(MediaItem.ClippingConfiguration.Builder()
+                            .setStartPositionMs(start).setEndPositionMs(start + ms)
+                            .setAllowUnseekableMedia(unseekable).build())
+                        val edited = EditedMediaItem.Builder(media.build()).setRemoveAudio(true).setFrameRate(30)
+                            .setEffects(Effects(emptyList(), effects))
+                        if (image) edited.setDurationUs(ms * 1000)
+                        val sequence = EditedMediaItemSequence.withVideoFrom(listOf(edited.build()))
                         export(Composition.Builder(listOf(sequence)).build(), intermediate, format, prepared = true)
+                    }
+                    try {
+                        try {
+                            prepare(unseekable = false)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            if (image || !notSeekableToStart(e)) throw e
+                            // Some files carry no seek index (fragmented MP4 without one, WebM without cues):
+                            // Media3 refuses to start them anywhere but at zero. It can still read them from
+                            // the top and throw away what comes before the start, so the start is kept near.
+                            intermediate.delete()
+                            val named = previous?.credit?.let { "el clip de ${it.source} (${it.id})" } ?: "tu video"
+                            if (input.source == Source.BIBLIOTECA) start = RenderReuse.unseekableStart(start)
+                            pool.warnings += "Escena ${i + 1}: $named no trae índice para saltar; " +
+                                "se leyó desde el principio y parte en el segundo ${start / 1000}"
+                            prepare(unseekable = true)
+                        }
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
@@ -746,11 +774,12 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
                         unusable += bad.credit.key
                         if (failedCount >= 3) {
                             throw RenderFailure(
-                                "Escena ${i + 1}: el teléfono no pudo preparar los clips encontrados", e
+                                "Escena ${i + 1}: el teléfono no pudo preparar los clips encontrados " +
+                                    "(el último, de ${bad.credit.source}: ${bad.credit.id})", e
                             )
                         }
-                        pool.warnings += "Escena ${i + 1}: se descartó un clip que el teléfono no pudo preparar: " +
-                            failureDetail(e).take(200)
+                        pool.warnings += "Escena ${i + 1}: se descartó un clip de ${bad.credit.source} " +
+                            "(${bad.credit.id}) que el teléfono no pudo preparar: " + failureDetail(e).take(200)
                         val key = bad.credit.key
                         if (sceneClips.none { it.credit.key == key } &&
                             sceneResults.none { scene -> scene.clips.any { it.credit.key == key } }) {
@@ -777,8 +806,8 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
                     if (credit != null) sceneClips += SceneClip(credit,
                         (cut.start * 1000).roundToLong() + offsetMs, ms,
                         previous?.relevance?.score, previous?.relevance?.matched.orEmpty(),
-                        previous?.relevance?.avoided.orEmpty(), previous?.visual?.copy(startMs = begin))
-                    prepared += CachedPart(input.scene.id, intermediate.name, offsetMs, ms, begin,
+                        previous?.relevance?.avoided.orEmpty(), previous?.visual?.copy(startMs = start))
+                    prepared += CachedPart(input.scene.id, intermediate.name, offsetMs, ms, start,
                         credit?.key ?: input.uri.toString(), format.aspect)
                     offsetMs += ms
                     end("preparacion", prep)

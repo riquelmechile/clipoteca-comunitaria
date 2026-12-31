@@ -62,3 +62,22 @@ aunque se haya agotado el plazo. Se conserva la inspección de imagen ya disponi
 aunque se agote el plazo de cuadros opcionales. Los detalles y el JSON muestran los resultados
 disponibles; la etapa revision_visual mide la espera de inferencia, no la decodificación.
 La compuerta de relación es informativa y no bloquea.
+
+## Clips sin índice de saltos
+
+Algunos archivos no traen índice para saltar a un punto: MP4 fragmentado sin `sidx` antes del
+primer fragmento, WebM sin `Cues`. Media3 se niega a recortarlos desde otro punto que no sea el
+segundo cero (`IllegalClippingException`, «not seekable to start»). El tramo de un clip rara vez
+parte en cero: en clips de más de un minuto parte a un quinto de la duración y, con la revisión
+visual encendida, en la ventana que mejor calza con la escena.
+
+Cuando eso pasa el clip no se descarta. Se prepara de nuevo con
+`ClippingConfiguration.setAllowUnseekableMedia(true)`: Media3 lee el archivo desde el principio y
+descarta los cuadros anteriores al inicio. Ese tramo previo se decodifica entero, así que en los
+clips encontrados por la app el inicio se acerca a `RenderReuse.UNSEEKABLE_PREROLL_MS` (30 s) si
+quedaba más adelante; la inspección de imagen y la revisión visual se hicieron sobre la ventana
+original, que puede ser otra. En un video propio se respeta el segundo que pidió el usuario. El
+render deja un aviso con la fuente y el identificador del clip.
+
+Los avisos de un clip descartado al preparar y el error final de la escena también nombran la
+fuente y el identificador, para poder saber de dónde vino.
