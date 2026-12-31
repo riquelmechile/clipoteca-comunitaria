@@ -54,10 +54,11 @@ internal fun visualAudioKey(req: Request, context: Context): String {
     )
 }
 
-internal fun visualKeys(req: Request): Map<String, String> = req.inputs.associate { input ->
+internal fun visualKeys(req: Request, visualEnabled: Boolean = false): Map<String, String> = req.inputs.associate { input ->
     input.scene.id to RenderReuse.fingerprint(
         input.copy(excluded = emptySet()).toString(), input.excluded.sorted().toString(), req.settings.aspect,
         req.settings.titleStyle, input.scene.sub, "composition-v1",
+        *if (visualEnabled) arrayOf("visual-clip-v1") else emptyArray(),
     )
 }
 

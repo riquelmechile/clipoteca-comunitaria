@@ -213,7 +213,15 @@ internal fun VideoScreen(
                         if (scene.relatedTermsUsed.isNotEmpty()) {
                             Text("Términos relacionados: " + scene.relatedTermsUsed.joinToString(", "))
                         }
+                        if (scene.visualMs > 0 || scene.rejectedVisual > 0) {
+                            Text("Revisión visual: ${scene.rejectedVisual} descartes; ${scene.visualMs} ms")
+                        }
                         scene.clips.forEach { clip ->
+                            clip.visual?.let { visual ->
+                                Text("Parecido con la escena: " + uiDecimal(visual.sim) +
+                                    " · probabilidad " + uiDecimal(visual.prob) + " · ${visual.frames} cuadros" +
+                                    " · inicio ${visual.startMs?.let { "$it ms" } ?: "habitual"}")
+                            }
                             clip.textScore?.let { score ->
                                 Text("Puntaje: " + uiDecimal(score) + " · Coincide con: " +
                                     clip.matchedWords.joinToString(", ").ifBlank { "N/D" })

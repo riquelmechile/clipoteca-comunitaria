@@ -104,6 +104,9 @@ internal fun ScenesPanel(
     }
     if (scene != null) ClipSheet(scene.title.ifBlank { "Escena" }, { selected = null }) {
         if (scene.foundBy.isNotBlank()) Text("Encontrado en " + scene.foundBy)
+        scene.clips.mapNotNull { it.visual }.forEach {
+            Text("Parecido con la escena: " + uiDecimal(it.sim))
+        }
         val matched = scene.clips.flatMap { it.matchedWords }.distinct()
         if (matched.isNotEmpty()) Text("Coincide con: " + matched.joinToString(", "))
         if (scene.approximate) Text("Clip aproximado: ninguna fuente tenía uno que coincidiera con la escena")

@@ -43,11 +43,14 @@ internal object MediaQuality {
 
     suspend fun inspect(
         context: Context, uri: Uri, beginMs: Long, lengthMs: Long, photo: Boolean = false,
+        visualFrames: MutableList<VisualFrame>? = null, visualLengthMs: Long = 0,
+        visualDeadline: Long = Long.MAX_VALUE,
     ): ClipInspection = withContext(Dispatchers.IO) {
         val started = SystemClock.elapsedRealtime()
         // No new frame is requested after the budget; the caller waits a little longer for the one in flight.
         val budget = started + 1500
-        val deadline = started + 2500
+        val deadline = if (visualFrames == null) started + 2500 else minOf(started + 3000, visualDeadline)
+        val captured = mutableListOf<VisualFrame>()
         fun expired() = Thread.currentThread().isInterrupted || SystemClock.elapsedRealtime() >= budget
         val future = try {
             worker.submit<ClipInspection> {
@@ -71,12 +74,31 @@ internal object MediaQuality {
                         // For Matroska and WebM the platform returns key frames only, whatever time is asked.
                         val exact = "webm" !in mime && "matroska" !in mime
                         val count = if (lengthMs < 500) 1 else (ceil(lengthMs / 500.0).toInt() + 1).coerceIn(2, 12)
+                        val full = visualLengthMs.coerceIn(0, 120_000)
+                        val visualCount = if (full < 500) 1 else (ceil(full / 500.0).toInt() + 1).coerceIn(2, 12)
+                        val times = if (visualFrames == null || full == 0L) emptyList() else
+                            (0 until visualCount).map { i ->
+                                if (visualCount == 1) full / 2 else (full * i / (visualCount - 1))
+                                    .coerceAtMost(full - 1)
+                            }.distinct()
+                        fun capture(bitmap: Bitmap, time: Long) {
+                            if (visualFrames == null || captured.size >= 12) return
+                            try {
+                                val frame = VisualFrame.from(bitmap, time / 1000.0)
+                                if (exact || captured.none { it.gray.contentEquals(frame.gray) }) captured += frame
+                            } catch (_: Throwable) {
+                                // Visual preparation is optional; the ordinary inspection still works.
+                            }
+                        }
                         fun sample(i: Int): FrameSample {
                             val offset = if (count == 1) lengthMs / 2.0 else lengthMs.toDouble() * i / (count - 1)
                             val time = beginMs + offset.toLong().coerceAtMost((lengthMs - 1).coerceAtLeast(0))
                             val bitmap = retriever.getFrameAtTime(time * 1000, MediaMetadataRetriever.OPTION_CLOSEST)
                                 ?: error("Sin cuadro")
-                            val frame = try { gray(bitmap) } finally { bitmap.recycle() }
+                            val frame = try {
+                                if (time in times) capture(bitmap, time)
+                                gray(bitmap)
+                            } finally { bitmap.recycle() }
                             return FrameSample(offset / 1000, frame)
                         }
                         // The middle frame goes first: the fingerprint must not depend on how many frames fit.
@@ -87,7 +109,19 @@ internal object MediaQuality {
                             if (expired()) break
                             samples += sample(i)
                         }
-                        ClipQuality.series(samples.sortedBy { it.seconds }, center = middle.frame, exact = exact)
+                        val quality = ClipQuality.series(samples.sortedBy { it.seconds },
+                            center = middle.frame, exact = exact)
+                        // Same retriever, same pass. Keep the ordinary quality sample budget unchanged.
+                        val middleTime = times.getOrNull(times.size / 2)
+                        val orderedTimes = listOfNotNull(middleTime) + times.filter { it != middleTime }
+                        for (time in orderedTimes) {
+                            if (SystemClock.elapsedRealtime() >= deadline - 250 || Thread.currentThread().isInterrupted) break
+                            if (captured.any { it.time == time / 1000.0 }) continue
+                            val bitmap = retriever.getFrameAtTime(time * 1000, MediaMetadataRetriever.OPTION_CLOSEST)
+                                ?: continue
+                            try { capture(bitmap, time) } finally { bitmap.recycle() }
+                        }
+                        quality
                     } finally {
                         retriever.release()
                     }
@@ -97,7 +131,9 @@ internal object MediaQuality {
             return@withContext ClipInspection()
         }
         try {
-            future.get((deadline - SystemClock.elapsedRealtime()).coerceAtLeast(1), TimeUnit.MILLISECONDS)
+            future.get((deadline - SystemClock.elapsedRealtime()).coerceAtLeast(1), TimeUnit.MILLISECONDS).also {
+                visualFrames?.addAll(captured.sortedBy { frame -> frame.time })
+            }
         } catch (_: Exception) {
             ClipInspection()
         } finally {

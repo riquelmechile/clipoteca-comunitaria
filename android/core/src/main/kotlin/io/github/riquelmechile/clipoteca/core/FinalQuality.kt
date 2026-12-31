@@ -16,6 +16,7 @@ object FinalQuality {
         probe: VideoProbe, cuts: List<Cut>, scenes: List<SceneResult>,
         lufs: Double?, peak: Double?, silenceEngine: Boolean,
         captionDetail: String = "Orden y límites temporales",
+        visualEnabled: Boolean = false,
     ): List<QualityGate> {
         val byId = scenes.associateBy { it.id }
         val expected = cuts.sumOf { it.length }
@@ -63,6 +64,14 @@ object FinalQuality {
                 "${conflicts.size} escenas repetidas; $unknown con algún clip sin revisar"),
             QualityGate("Clips automáticos sin negro ni congelado", bad == 0, "$bad escenas marcadas"),
             QualityGate("Subtítulos", subtitles, captionDetail),
-        )
+        ) + if (visualEnabled) {
+            val evidence = scenes.filter { it.replaceable }.flatMap { it.clips }.mapNotNull { it.visual }
+            val badVisual = evidence.count { !it.related }
+            val unreviewed = scenes.filter { it.replaceable }.sumOf { scene ->
+                scene.clips.count { it.visual == null }
+            }
+            listOf(QualityGate("Clips relacionados con la escena", badVisual == 0,
+                "$badVisual no relacionados; ${evidence.size} revisados; $unreviewed sin revisar"))
+        } else emptyList()
     }
 }

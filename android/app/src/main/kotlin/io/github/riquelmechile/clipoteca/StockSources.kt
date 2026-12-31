@@ -148,10 +148,12 @@ internal class PixabaySource(context: Context, key: String) : StockSource(contex
 
 internal data class ResolvedClip(val file: File, val credit: ClipCredit,
     val approximate: Boolean = false, val foundBy: String = "",
-    val inspection: ClipInspection = ClipInspection(), val relevance: TextRelevance.Evidence? = null)
+    val inspection: ClipInspection = ClipInspection(), val relevance: TextRelevance.Evidence? = null,
+    val visual: VisualEvidence? = null)
 
 internal class ClipPool(private val context: Context, settings: EngineSettings,
     private val convertHls: suspend (File, File, VideoFormat) -> Unit,
+    private val visualReviewer: VisualReviewer? = null,
     private val progress: (String) -> Unit = {}) {
     private val mode = settings.clipMode()
     private val library = Library(context)
@@ -196,6 +198,12 @@ internal class ClipPool(private val context: Context, settings: EngineSettings,
     var rejectedRepeated = 0
         private set
     private var imageRejects = 0
+    var rejectedVisual = 0
+        private set
+    var visualMs = 0L
+        private set
+    var sceneVisualMs = 0L
+        private set
     var reviewSeconds = 0.0
         private set
 
@@ -211,6 +219,8 @@ internal class ClipPool(private val context: Context, settings: EngineSettings,
         rejectedFrozen = 0
         rejectedRepeated = 0
         imageRejects = 0
+        rejectedVisual = 0
+        sceneVisualMs = 0L
         replacing = replace
         deadline = android.os.SystemClock.elapsedRealtime() + if (replace) 90_000 else 60_000
     }
@@ -258,6 +268,9 @@ internal class ClipPool(private val context: Context, settings: EngineSettings,
         val attempted = mutableSetOf<Pair<String, Long>>()
 
         var fallback: ResolvedClip? = null
+        var visualFallback: ResolvedClip? = null
+        val english = terms["en"].orEmpty().filter { it.isNotBlank() }.take(3)
+        val prompt = english.takeIf { it.isNotEmpty() }?.joinToString(", ", prefix = "a photo of ")
 
         fun accepted(clip: ResolvedClip): ResolvedClip {
             used.add(clip.credit.key)
@@ -267,16 +280,19 @@ internal class ClipPool(private val context: Context, settings: EngineSettings,
             if (clip.inspection.bad) warnings += "Escena $scene: clip aceptado con aviso de imagen"
             if (!clip.inspection.reviewed) warnings += "Escena $scene: clip sin revisar"
             if (fallback?.file == clip.file) fallback = null
+            if (visualFallback?.file == clip.file) visualFallback = null
             return clip
         }
 
-        suspend fun inspect(file: File, credit: ClipCredit): ClipInspection {
+        suspend fun inspect(file: File, credit: ClipCredit, frames: MutableList<VisualFrame>? = null):
+            ClipInspection {
             val started = now()
             val result = try {
                 val duration = durationMs(file)
                 val begin = RenderReuse.archiveStart(duration, remaining)
                 val length = RenderReuse.segmentMs(duration - begin, remaining)
-                MediaQuality.inspect(context, android.net.Uri.fromFile(file), begin, length)
+                MediaQuality.inspect(context, android.net.Uri.fromFile(file), begin, length,
+                    visualFrames = frames, visualLengthMs = duration, visualDeadline = deadline)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -296,6 +312,45 @@ internal class ClipPool(private val context: Context, settings: EngineSettings,
             return true
         }
 
+        fun framesForReview(): MutableList<VisualFrame>? =
+            if (visualReviewer?.active == true && prompt != null && rejectedVisual < 4 && now() < deadline)
+                mutableListOf() else null
+
+        fun review(clip: ResolvedClip, frames: List<VisualFrame>?): ResolvedClip {
+            if (frames.isNullOrEmpty() || visualReviewer?.active != true || prompt == null ||
+                now() >= deadline) return clip
+            val start = now()
+            val evidence = try {
+                visualReviewer.evaluate(frames, prompt, minOf(durationMs(clip.file), 120_000) / 1000.0,
+                    remaining / 1000.0, deadline)
+            } catch (_: Throwable) {
+                null
+            } finally {
+                val elapsed = now() - start
+                visualMs += elapsed
+                sceneVisualMs += elapsed
+            }
+            visualReviewer.warning?.let { warnings += it }
+            return clip.copy(visual = evidence)
+        }
+
+        fun rejectVisual(clip: ResolvedClip): Boolean {
+            val evidence = clip.visual ?: return false
+            if (evidence.related || rejectedVisual >= 4) return false
+            rejectedVisual++
+            val old = visualFallback
+            if (old == null || evidence.sim > (old.visual?.sim ?: -1.0)) {
+                if (old?.file != previous?.file && old?.file != clip.file) old?.file?.delete()
+                visualFallback = clip
+            } else if (clip.file != previous?.file && clip.file != old.file) clip.file.delete()
+            return true
+        }
+
+        fun visualAlternative(): ResolvedClip? = visualFallback?.let {
+            warnings += "Escena $scene: ningún clip pasó la revisión visual"
+            accepted(it)
+        }
+
         suspend fun choose(option: Option, isApproximate: Boolean): ResolvedClip? {
             for (size in listOf(remaining, minimum).distinct()) {
                 if (now() >= deadline || (option.seconds > 0 && option.seconds * 1000 < size)) continue
@@ -306,16 +361,22 @@ internal class ClipPool(private val context: Context, settings: EngineSettings,
                     seen.add(option.credit.key)
                 }
                 val local = option.load(size) ?: continue
+                val frames = framesForReview()
                 val selected = try {
                     ResolvedClip(local, option.credit, isApproximate, option.foundBy,
-                        inspect(local, option.credit), option.relevance)
+                        inspect(local, option.credit, frames), option.relevance)
                 } catch (e: CancellationException) {
                     local.delete()
                     throw e
                 }
-                if (!reject(selected.inspection)) return accepted(selected)
+                if (!reject(selected.inspection)) {
+                    val checked = review(selected, frames)
+                    if (!rejectVisual(checked)) return accepted(checked)
+                    if (rejectedVisual >= 4) return visualAlternative()
+                    continue
+                }
                 if (fallback == null) fallback = selected else local.delete()
-                if (imageRejects >= 6) return accepted(requireNotNull(fallback))
+                if (imageRejects >= 6) return visualAlternative() ?: accepted(requireNotNull(fallback))
             }
             return null
         }
@@ -489,14 +550,22 @@ internal class ClipPool(private val context: Context, settings: EngineSettings,
             if (previous != null && previous.relevance?.avoided.orEmpty().isEmpty() &&
                 RenderReuse.allowed(previous.credit, excluded) &&
                 previous.file.isFile && durationMs(previous.file) >= minimum) {
-                val checked = previous.copy(inspection = inspect(previous.file, previous.credit))
-                if (!reject(checked.inspection)) return@withContext accepted(checked)
-                if (imageRejects >= 6 || fallback == null) return@withContext accepted(checked)
+                val frames = framesForReview()
+                val checked = previous.copy(inspection = inspect(previous.file, previous.credit, frames),
+                    visual = null)
+                if (!reject(checked.inspection)) {
+                    val reviewed = review(checked, frames)
+                    if (!rejectVisual(reviewed)) return@withContext accepted(reviewed)
+                    if (rejectedVisual >= 4) return@withContext requireNotNull(visualAlternative())
+                } else if (imageRejects >= 6 || fallback == null) {
+                    return@withContext visualAlternative() ?: accepted(checked)
+                }
             }
             for (option in repeated.values.sortedWith(rank)) {
                 choose(option, !option.relevance.sufficient)?.let { return@withContext it }
             }
         }
+        visualAlternative()?.let { return@withContext it }
         fallback?.let { return@withContext accepted(it) }
         for (option in avoided.values.sortedWith(rank)) {
             if (!replacing || option.credit.key !in used) {
@@ -508,6 +577,7 @@ internal class ClipPool(private val context: Context, settings: EngineSettings,
             durationMs(previous.file) >= minimum) {
             return@withContext accepted(previous.copy(inspection = inspect(previous.file, previous.credit)))
         }
+        visualAlternative()?.let { return@withContext it }
         fallback?.let { return@withContext accepted(it) }
         if (replacing) throw StockError(
             "No quedan clips nuevos para esta escena: cambia el término o activa más fuentes"
@@ -515,6 +585,7 @@ internal class ClipPool(private val context: Context, settings: EngineSettings,
         throw StockError("Escena $scene: sin clips. Cambia el término, activa un banco o usa un medio propio.")
         } finally {
             fallback?.file?.delete()
+            visualFallback?.file?.takeIf { it != previous?.file }?.delete()
         }
     }
 }

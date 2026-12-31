@@ -87,6 +87,7 @@ android {
         ndk { abiFilters += "arm64-v8a" }
     }
     packaging {
+        jniLibs.pickFirsts += "**/libonnxruntime.so"
         jniLibs.excludes += setOf("**/libsherpa-onnx-c-api.so", "**/libsherpa-onnx-cxx-api.so")
     }
     buildFeatures {
@@ -108,6 +109,7 @@ android {
 }
 dependencies {
     implementation(project(":core"))
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.28.0")
     implementation(files(sherpaAar).builtBy(fetchSherpa))
     implementation("org.apache.commons:commons-compress:1.28.0")
     implementation(libs.serialization)

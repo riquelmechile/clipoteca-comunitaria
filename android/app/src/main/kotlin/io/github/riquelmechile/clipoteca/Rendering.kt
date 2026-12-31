@@ -215,12 +215,13 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
     suspend fun run(req:Request):Pair<Uri,Measurement> {
         val dir=File(context.cacheDir,"render-"+UUID.randomUUID()).apply{mkdirs()}
         val initial=thermal()
+        val visualReviewer = VisualReviewer(context)
         try {
             val script = req.script()
             val cacheKey = renderKey(req, context)
             val visualKey = visualAudioKey(req, context)
             val cached = LastRenderCache.find(context, visualKey, req.replaceScene != null)
-            val visuals = visualKeys(req)
+            val visuals = visualKeys(req, visualReviewer.enabled)
             val format = VideoFormat.of(script.aspect)
             val model = VoiceModel(context)
             val estimated = AppVideo.estimate(script).sum()
@@ -574,7 +575,7 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
                     .setRemoveAudio(true).build()
                 val sequence = EditedMediaItemSequence.withVideoFrom(listOf(edited))
                 export(Composition.Builder(listOf(sequence)).build(), mp4, fmt, prepared = true)
-            }) { source -> progress("Buscando en $source", 0.43f) }
+            }, visualReviewer = visualReviewer) { source -> progress("Buscando en $source", 0.43f) }
             val credits = linkedMapOf<String, ClipCredit>()
             val unusable = mutableSetOf<String>()
             val video = mutableListOf<EditedMediaItem>()
@@ -661,7 +662,9 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
                         require(seconds.isFinite() && seconds >= 0) { "Segundo inicial inválido" }
                         (seconds * 1000).roundToLong()
                     } else if (input.source == Source.BIBLIOTECA) {
-                        RenderReuse.archiveStart(withContext(Dispatchers.IO) { durationMs(requireNotNull(path)) }, remaining)
+                        val duration = withContext(Dispatchers.IO) { durationMs(requireNotNull(path)) }
+                        previous?.visual?.startMs?.coerceIn(0L, (duration - remaining).coerceAtLeast(0L))
+                            ?: RenderReuse.archiveStart(duration, remaining)
                     } else 0L
                     val mediaUri = if (input.source == Source.VIDEO) requireNotNull(input.uri)
                     else Uri.fromFile(requireNotNull(path))
@@ -765,7 +768,7 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
                     if (credit != null) sceneClips += SceneClip(credit,
                         (cut.start * 1000).roundToLong() + offsetMs, ms,
                         previous?.relevance?.score, previous?.relevance?.matched.orEmpty(),
-                        previous?.relevance?.avoided.orEmpty())
+                        previous?.relevance?.avoided.orEmpty(), previous?.visual)
                     prepared += CachedPart(input.scene.id, intermediate.name, offsetMs, ms, begin,
                         credit?.key ?: input.uri.toString(), format.aspect)
                     offsetMs += ms
@@ -777,7 +780,7 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
                     lengthMs, input.source == Source.BIBLIOTECA, sceneClips, approximate, foundBy.joinToString("; "),
                     terms, pool.attemptedSteps.toList(), pool.candidatesSeen, pool.rejectedByText,
                     inspections, pool.rejectedBlack, pool.rejectedFrozen, pool.rejectedRepeated,
-                    pool.rejectedByAvoid, pool.relatedTermsUsed.toList())
+                    pool.rejectedByAvoid, pool.relatedTermsUsed.toList(), pool.rejectedVisual, pool.sceneVisualMs)
                 if (reused) reusedScenes++
             }
 
@@ -804,6 +807,7 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
                 if (audioData.weightedLines == 0) "tiempos reales"
                 else if (audioData.alignedLines == 0) "por letras"
                 else "tiempos reales / por letras",
+                visualEnabled = visualReviewer.enabled,
             )
 
             progress("Guardar", 0.98f)
@@ -816,6 +820,11 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
             val seconds = clock.snapshot().toMutableMap()
             seconds["revision_clips"] = (seconds["revision_clips"] ?: 0.0) + pool.reviewSeconds
             seconds["descarga_clips"] = ((seconds["descarga_clips"] ?: 0.0) - pool.reviewSeconds).coerceAtLeast(0.0)
+            if (visualReviewer.enabled) {
+                seconds["revision_visual"] = pool.visualMs / 1000.0
+                seconds["descarga_clips"] = ((seconds["descarga_clips"] ?: 0.0) - pool.visualMs / 1000.0)
+                    .coerceAtLeast(0.0)
+            }
             listOf("descarga_clips", "lectura_local", "pausa_termica", "musica", "alineacion").forEach {
                 seconds.putIfAbsent(it, 0.0)
             }
@@ -841,6 +850,7 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
             }
             return uri to measurement
         } finally {
+            visualReviewer.close()
             withContext(NonCancellable + Dispatchers.IO) { dir.deleteRecursively() }
         }
     }

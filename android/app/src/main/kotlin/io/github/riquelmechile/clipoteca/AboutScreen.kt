@@ -43,6 +43,7 @@ internal fun AboutScreen(update: UpdateState, running: Boolean, canRender: Boole
             "El prototipo no utiliza FFmpeg. sherpa-onnx 2.0.4 ejecuta la voz en el dispositivo.")
         Text("Supertonic 3 int8: OpenRAIL-M. Modelo descargado solo con consentimiento; no está incluido en el APK. " +
             "El uso está sujeto a las restricciones de su licencia; no es una licencia MIT ni Apache.")
+        Text("Revisión visual: CLIP ViT-B/32 (OpenAI, MIT; conversión Xenova) y ONNX Runtime (Microsoft, MIT).")
         Text("Los subtítulos exactos usan modelos del Montreal Forced Aligner (McAuliffe y Sonderegger), " +
             "licencia CC BY 4.0: spanish_mfa y spanish_latin_america_mfa 3.3.0; " +
             "english_mfa y english_us_mfa 3.1.0.")

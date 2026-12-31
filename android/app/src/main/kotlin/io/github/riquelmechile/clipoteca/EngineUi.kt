@@ -133,6 +133,7 @@ internal fun EnginesPanel(
         ExactCaptionsPanel(settings, enabled, onChange)
         Text("Clips", style = MaterialTheme.typography.titleLarge)
         StockPanel(settings, enabled)
+        VisualReviewPanel(settings, enabled, onChange)
     }
     sheet?.let { id ->
         val label = when (id) {

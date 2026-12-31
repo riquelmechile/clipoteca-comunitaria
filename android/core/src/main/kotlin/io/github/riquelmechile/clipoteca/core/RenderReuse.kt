@@ -8,6 +8,7 @@ data class SceneClip(
     val credit: ClipCredit, val startMs: Long, val durationMs: Long,
     val textScore: Double? = null, val matchedWords: List<String> = emptyList(),
     val avoidedPhrases: List<String> = emptyList(),
+    val visual: VisualEvidence? = null,
 )
 
 @Serializable
@@ -30,6 +31,8 @@ data class SceneResult(
     val rejectedRepeated: Int = 0,
     val rejectedByAvoid: Int = 0,
     val relatedTermsUsed: List<String> = emptyList(),
+    val rejectedVisual: Int = 0,
+    val visualMs: Long = 0,
 )
 
 object RenderReuse {

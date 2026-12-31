@@ -24,5 +24,26 @@ guardar ni publicar. Un clip sin revisar no cuenta como repetido; el detalle dic
 Los detalles y el JSON incluyen
 muestras, descartes, avisos, compuertas y el tiempo de revisión.
 
-No se portaron OCR, parecido semántico visual, transcripción ni detección cuadro a cuadro del MP4.
+No se portaron OCR, transcripción ni detección cuadro a cuadro del MP4.
 El muestreo puede omitir defectos breves entre cuadros.
+
+## Revisión visual opcional
+
+En Motores → Clips se puede descargar CLIP ViT-B/32 (156 MB; requiere 400 MB libres).
+Está apagado por defecto; no descarga nada por sí solo. Respeta el ajuste solo con Wi-Fi.
+CLIP y ONNX Runtime se ejecutan en CPU local, sin enviar cuadros ni texto a un servidor.
+Se usan hasta 12 cuadros en los primeros 120 s, con un tope de espera de 3 s para la
+decodificación compartida con la inspección de imagen. En WebM/Matroska se descartan
+cuadros clave iguales. La reducción de tamaño usa el filtro de Android (no bicúbico).
+El modelo compara el texto en inglés (hasta tres términos) con diez distractores,
+con softmax de similitudes multiplicadas por 100 y media sin el cuartil inferior.
+Si la similitud es menor que 0,22 o la probabilidad menor que 0,5, se prueba otro clip;
+tras cuatro descartes se conserva el mejor por similitud, con aviso. Los medios propios
+y las escenas sin términos en inglés no se revisan. La mejor ventana válida determina
+el inicio cuando cabe el tramo. El corte aproximado usa una diferencia de luminancia
+media superior a 35 sobre 255; no se portaron el temblor, dos cuadros por segundo ni
+catalog_min_sim. La inferencia espera hasta 5 s por clip o el plazo restante de la escena;
+un fallo desactiva CLIP durante ese render. El trabajo nativo puede tardar en terminar
+aunque se haya agotado el plazo. Los detalles y el JSON muestran los resultados
+disponibles; la etapa revision_visual mide la espera de inferencia, no la decodificación.
+La compuerta de relación es informativa y no bloquea.
