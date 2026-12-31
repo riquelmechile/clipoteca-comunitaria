@@ -453,6 +453,8 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
             val total = cuts.sumOf { it.length }
             space(total)
             val used = mutableSetOf<String>()
+            val images = cached?.scenes.orEmpty().filter { it.id != req.replaceScene }
+                .associate { it.id to it.inspections }.toMutableMap()
             if (req.replaceScene != null && cached != null) {
                 cached.scenes.filter { it.id != req.replaceScene }.forEach { prior ->
                     used.addAll(prior.clips.map { it.credit.key })
@@ -483,6 +485,7 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
                 var reused = false
                 var previous: ResolvedClip? = null
                 val sceneClips = mutableListOf<SceneClip>()
+                val inspections = mutableListOf<ClipInspection>()
                 val prior = cached?.scenes?.firstOrNull { it.id == input.scene.id }
                 val priorParts = cached?.parts.orEmpty().filter { it.scene == input.scene.id }
                 if (cached != null && prior != null && input.scene.id != req.replaceScene &&
@@ -501,10 +504,12 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
                         prepared += part
                     }
                     prior.clips.forEach { credits[it.credit.key] = it.credit; used += it.credit.key }
+                    images[prior.id] = prior.inspections
                     sceneResults += prior
                     reusedScenes++
                     continue
                 }
+                images.remove(input.scene.id)
                 while (offsetMs < lengthMs) {
                     currentCoroutineContext().ensureActive()
                     progress("Preparar · Escena ${i + 1} de ${cuts.size}",
@@ -516,7 +521,7 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
                         val selected = pool.resolve(
                             terms, remaining, used, format, dir,
                             input.scene.title.ifBlank { input.scene.id }, previous,
-                            input.excluded
+                            input.excluded, images.values.flatten()
                         )
                         approximate = approximate || selected.approximate
                         if (selected.foundBy.isNotBlank()) foundBy += selected.foundBy
@@ -560,6 +565,21 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
                         require(available >= minOf(100L, remaining)) { "Escena ${i + 1}: clip demasiado corto" }
                         RenderReuse.segmentMs(available, remaining)
                     }
+                    val inspection = if (input.source == Source.BIBLIOTECA) {
+                        requireNotNull(previous).inspection
+                    } else {
+                        val review = clock.begin()
+                        val checked = MediaQuality.inspect(context, mediaUri, begin, ms, image)
+                        end("revision_clips", review)
+                        val key = RenderReuse.fingerprint(input.uri.toString())
+                        val others = images.values.flatten()
+                        checked.copy(key = key, repeated = ClipQuality.repeats(checked.hash, others) ||
+                            others.any { it.key == key }).also {
+                            if (it.bad) pool.warnings += "Escena ${i + 1}: medio propio conservado con aviso de imagen"
+                            if (!it.reviewed) pool.warnings += "Escena ${i + 1}: medio propio sin revisar"
+                        }
+                    }
+                    inspections += inspection
                     if (image) media.setImageDurationMs(ms)
                     else media.setClippingConfiguration(MediaItem.ClippingConfiguration.Builder()
                         .setStartPositionMs(begin).setEndPositionMs(begin + ms).build())
@@ -608,9 +628,11 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
                     end("preparacion", prep)
                 }
                 previous?.file?.delete()
+                images[input.scene.id] = inspections.toList()
                 sceneResults += SceneResult(input.scene.id, input.scene.title, (cut.start * 1000).roundToLong(),
                     lengthMs, input.source == Source.BIBLIOTECA, sceneClips, approximate, foundBy.joinToString("; "),
-                    terms, pool.attemptedSteps.toList(), pool.candidatesSeen, pool.rejectedByText)
+                    terms, pool.attemptedSteps.toList(), pool.candidatesSeen, pool.rejectedByText,
+                    inspections, pool.rejectedBlack, pool.rejectedFrozen, pool.rejectedRepeated)
                 if (reused) reusedScenes++
             }
 
@@ -625,6 +647,10 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
             val output = File(dir, "result.mp4")
             export(composition, output, format)
             end("composicion_video", enc)
+            val quality = FinalQuality.evaluate(
+                withContext(Dispatchers.IO) { MediaQuality.probe(output.path) },
+                cuts, sceneResults, audioData.level, audioData.peak, audioData.label.startsWith("Silencio"),
+            )
 
             progress("Guardar", 0.98f)
             val save = clock.begin()
@@ -634,6 +660,8 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
                 requireNotNull(context.getSystemService(ActivityManager::class.java)).getMemoryInfo(it)
             }
             val seconds = clock.snapshot().toMutableMap()
+            seconds["revision_clips"] = (seconds["revision_clips"] ?: 0.0) + pool.reviewSeconds
+            seconds["descarga_clips"] = ((seconds["descarga_clips"] ?: 0.0) - pool.reviewSeconds).coerceAtLeast(0.0)
             listOf("descarga_clips", "lectura_local", "pausa_termica", "musica").forEach {
                 seconds.putIfAbsent(it, 0.0)
             }
@@ -650,7 +678,7 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
                 script.music.mood, script.music.bpm, req.settings.musicVolume,
                 req.settings.musicKind, req.settings.effectiveGenre, req.effectiveSeed(),
                 audioData.keyName, audioData.mode, audioData.tempo, audioData.voiceGainDb,
-                audioData.synthesized, audioData.cacheHits, audioData.removedSeconds)
+                audioData.synthesized, audioData.cacheHits, audioData.removedSeconds, quality)
             withContext(Dispatchers.IO) {
                 if (StatFs(dir.path).availableBytes > 64L * 1024 * 1024) {
                     LastRenderCache.store(context, dir, cacheKey, visualKey, audioData, prepared, sceneResults, visuals)

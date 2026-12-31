@@ -147,7 +147,8 @@ internal class PixabaySource(context: Context, key: String) : StockSource(contex
 }
 
 internal data class ResolvedClip(val file: File, val credit: ClipCredit,
-    val approximate: Boolean = false, val foundBy: String = "")
+    val approximate: Boolean = false, val foundBy: String = "",
+    val inspection: ClipInspection = ClipInspection())
 
 internal class ClipPool(private val context: Context, settings: EngineSettings,
     private val convertHls: suspend (File, File, VideoFormat) -> Unit,
@@ -184,12 +185,25 @@ internal class ClipPool(private val context: Context, settings: EngineSettings,
     var rejectedByText = 0
         private set
     private var replacing = false
+    var rejectedBlack = 0
+        private set
+    var rejectedFrozen = 0
+        private set
+    var rejectedRepeated = 0
+        private set
+    private var imageRejects = 0
+    var reviewSeconds = 0.0
+        private set
 
     fun beginScene(replace: Boolean = false) {
         candidatesByBank.clear()
         attemptedSteps.clear()
         candidatesSeen = 0
         rejectedByText = 0
+        rejectedBlack = 0
+        rejectedFrozen = 0
+        rejectedRepeated = 0
+        imageRejects = 0
         replacing = replace
         deadline = android.os.SystemClock.elapsedRealtime() + if (replace) 90_000 else 60_000
     }
@@ -203,6 +217,7 @@ internal class ClipPool(private val context: Context, settings: EngineSettings,
         scene: String,
         previous: ResolvedClip?,
         excluded: Set<String> = emptySet(),
+        otherImages: List<ClipInspection> = emptyList(),
     ): ResolvedClip = withContext(Dispatchers.IO) {
         val minimum = minOf(100L, remaining)
         val orientation = StockClips.orientation(format)
@@ -214,13 +229,56 @@ internal class ClipPool(private val context: Context, settings: EngineSettings,
         val repeated = linkedMapOf<String, Option>()
         val attempted = mutableSetOf<Pair<String, Long>>()
 
+        var fallback: ResolvedClip? = null
+
+        fun accepted(clip: ResolvedClip): ResolvedClip {
+            used.add(clip.credit.key)
+            if (clip.inspection.bad) warnings += "Escena $scene: clip aceptado con aviso de imagen"
+            if (!clip.inspection.reviewed) warnings += "Escena $scene: clip sin revisar"
+            if (fallback?.file == clip.file) fallback = null
+            return clip
+        }
+
+        suspend fun inspect(file: File, credit: ClipCredit): ClipInspection {
+            val started = now()
+            val result = try {
+                val duration = durationMs(file)
+                val begin = RenderReuse.archiveStart(duration, remaining)
+                val length = RenderReuse.segmentMs(duration - begin, remaining)
+                MediaQuality.inspect(context, android.net.Uri.fromFile(file), begin, length)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                ClipInspection()
+            } finally {
+                reviewSeconds += (now() - started) / 1000.0
+            }
+            return result.copy(key = credit.key, repeated = ClipQuality.repeats(result.hash, otherImages))
+        }
+
+        fun reject(inspection: ClipInspection): Boolean {
+            if (!inspection.bad || imageRejects >= 6) return false
+            imageRejects++
+            if (inspection.black) rejectedBlack++
+            if (inspection.frozen) rejectedFrozen++
+            if (inspection.repeated) rejectedRepeated++
+            return true
+        }
+
         suspend fun choose(option: Option, isApproximate: Boolean): ResolvedClip? {
             for (size in listOf(remaining, minimum).distinct()) {
                 if (now() >= deadline || (option.seconds > 0 && option.seconds * 1000 < size)) continue
                 if (!attempted.add(option.credit.key to size)) continue
                 val local = option.load(size) ?: continue
-                used.add(option.credit.key)
-                return ResolvedClip(local, option.credit, isApproximate, option.foundBy)
+                val selected = try {
+                    ResolvedClip(local, option.credit, isApproximate, option.foundBy, inspect(local, option.credit))
+                } catch (e: CancellationException) {
+                    local.delete()
+                    throw e
+                }
+                if (!reject(selected.inspection)) return accepted(selected)
+                if (fallback == null) fallback = selected else local.delete()
+                if (imageRejects >= 6) return accepted(requireNotNull(fallback))
             }
             return null
         }
@@ -285,6 +343,7 @@ internal class ClipPool(private val context: Context, settings: EngineSettings,
             }
         }
 
+        try {
         val libraryName = "Biblioteca de Clipoteca"
         val sources = (if (mode == ClipMode.BANKS) emptyList() else listOf(libraryName)) + banks.map { it.name }
         val plan = SearchTerms.plan(sources, terms).filter {
@@ -358,14 +417,22 @@ internal class ClipPool(private val context: Context, settings: EngineSettings,
         }
         if (!replacing) {
             if (previous != null && RenderReuse.allowed(previous.credit, excluded) &&
-                previous.file.isFile && durationMs(previous.file) >= minimum) return@withContext previous
+                previous.file.isFile && durationMs(previous.file) >= minimum) {
+                val checked = previous.copy(inspection = inspect(previous.file, previous.credit))
+                if (!reject(checked.inspection)) return@withContext accepted(checked)
+                if (imageRejects >= 6 || fallback == null) return@withContext accepted(checked)
+            }
             for (option in repeated.values) {
                 choose(option, !SearchTerms.matches(terms, option.text))?.let { return@withContext it }
             }
         }
+        fallback?.let { return@withContext accepted(it) }
         if (replacing) throw StockError(
             "No quedan clips nuevos para esta escena: cambia el término o activa más fuentes"
         )
         throw StockError("Escena $scene: sin clips. Cambia el término, activa un banco o usa un medio propio.")
+        } finally {
+            fallback?.file?.delete()
+        }
     }
 }

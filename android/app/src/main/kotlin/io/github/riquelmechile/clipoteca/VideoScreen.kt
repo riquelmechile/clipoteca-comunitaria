@@ -89,6 +89,10 @@ internal fun VideoScreen(
                         style = MaterialTheme.typography.titleLarge)
                     Text("${clockTime(m.duration)}, ${m.aspect}, ${uiDecimal(m.bytes / 1048576.0)} MiB")
                     Text("Guardado en Películas, carpeta Clipoteca", color = Bruma)
+                    if (m.quality.isNotEmpty()) {
+                        Text("Control de calidad: ${m.quality.count { it.passed }} de ${m.quality.size}",
+                            color = if (m.quality.all { it.passed }) Bruma else MaterialTheme.colorScheme.error)
+                    }
                     state.movie?.let { movie ->
                         PublishPanel(movie, m, engines, { text ->
                             RenderStore.state.value = RenderStore.state.value.copy(
@@ -192,12 +196,27 @@ internal fun VideoScreen(
                         }
                         HorizontalDivider()
                     }
-                    m.scenes.filter { it.terms.isNotEmpty() }.forEach { scene ->
+                    m.quality.forEach { gate ->
+                        Text((if (gate.passed) "Aprobado: " else "No aprobado: ") + gate.name + " · " + gate.detail,
+                            color = if (gate.passed) Bruma else MaterialTheme.colorScheme.error)
+                    }
+                    m.scenes.forEach { scene ->
                         Text(scene.title.ifBlank { scene.id }, style = MaterialTheme.typography.titleMedium)
                         scene.terms.forEach { (lang, terms) -> Text("$lang: ${terms.joinToString(", ")}") }
                         Text("Candidatos: ${scene.candidatesSeen}; rechazados por texto: ${scene.rejectedByText}")
                         Text("Encontrado por: ${scene.foundBy.ifBlank { "N/D" }}")
                         scene.attemptedSteps.forEach { Text(it) }
+                        val samples = scene.inspections.sumOf { it.samples }
+                        val unchecked = scene.inspections.count { !it.reviewed }
+                        Text(if (samples == 0) "Imagen: sin revisar"
+                            else "Imagen: $samples muestras; $unchecked sin revisar")
+                        Text("Descartes: negro ${scene.rejectedBlack}; congelado ${scene.rejectedFrozen}; " +
+                            "repetido ${scene.rejectedRepeated}")
+                        scene.inspections.filter { it.bad }.forEach {
+                            Text("Aviso: " + listOfNotNull(
+                                "negro".takeIf { _ -> it.black }, "congelado".takeIf { _ -> it.frozen },
+                                "repetido".takeIf { _ -> it.repeated }).joinToString(", "), color = Coral)
+                        }
                     }
                     m.voiceTimings.forEach { VoiceRow(it) }
                     OutlinedButton(onClick = {
@@ -318,7 +337,12 @@ private fun share(context: Context, m: Measurement) {
             m.credits.forEach { add(Json.encodeToJsonElement(ClipCredit.serializer(), it)) }
         }
         putJsonArray("scenes") {
-            m.scenes.forEach { add(Json.encodeToJsonElement(SceneResult.serializer(), it)) }
+            m.scenes.forEach {
+                add(Json { encodeDefaults = true }.encodeToJsonElement(SceneResult.serializer(), it))
+            }
+        }
+        putJsonArray("quality") {
+            m.quality.forEach { add(Json.encodeToJsonElement(QualityGate.serializer(), it)) }
         }
         putJsonArray("warnings") { m.warnings.forEach { add(JsonPrimitive(it)) } }
         put("lufs", m.lufs?.let { JsonPrimitive(it) } ?: JsonNull)

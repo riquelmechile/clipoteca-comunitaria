@@ -20,6 +20,10 @@ data class SceneResult(
     val attemptedSteps: List<String> = emptyList(),
     val candidatesSeen: Int = 0,
     val rejectedByText: Int = 0,
+    val inspections: List<ClipInspection> = emptyList(),
+    val rejectedBlack: Int = 0,
+    val rejectedFrozen: Int = 0,
+    val rejectedRepeated: Int = 0,
 )
 
 object RenderReuse {
