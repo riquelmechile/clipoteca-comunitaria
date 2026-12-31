@@ -1,5 +1,18 @@
 # Historial de cambios
 
+## App Android, vista previa (2026-12-31)
+
+La app Android entra a `main`. Tiene su propia numeración (0.1.x) y se publica como APK firmado en el release `android`; no cambia la versión del repositorio ni el Worker.
+
+- De la idea al MP4 dentro del teléfono: guion, voz, clips, música, títulos, subtítulos y revisión de calidad, sin servidor y sin cuenta.
+- Guion a mano, con Gemini Nano en el teléfono o con motores de nube y la clave del usuario (compatible con OpenAI, Claude, Gemini). Voz local con Supertonic 3 o ElevenLabs con clave propia.
+- Clips de la biblioteca y de fuentes externas, buscados en español, inglés, chino y ruso; fotos y videos propios; cambio de clip por escena.
+- Imagen y video generados en el teléfono en equipos con Snapdragon 8 Elite, opcional.
+- Formatos 9:16, 16:9 y 1:1, hasta 30 minutos; publicación por las aplicaciones instaladas.
+- Actualización desde la misma app, con APK firmado y comprobado por tamaño y SHA-256.
+- Identidad propia: icono adaptable, inicio con una sola pregunta, escenas sobre una tira de película y tipografía Big Shoulders en los títulos.
+- Documentación en `android/README.md` y `docs/android/`. Probada en un solo teléfono (Galaxy Z Fold7).
+
 ## 3.2.0 (2026-11-26)
 
 Render más rápido, errores claros al pedir un video y un MCP local de solo lectura.
@@ -167,7 +180,7 @@ y los clips nuevos que encuentra quedan indexados en el catálogo.
   Sin cambios de codigo en esta version.
 - Version 2.0.3 en Python, Worker, OpenAPI, lockfiles y pruebas.
 - Worker movido a una cuenta de Cloudflare propia de la Clipoteca:
-  https://clipoteca-worker.clipoteca.workers.dev (antes sc-plasticov).
+  https://clipoteca-worker.clipoteca.workers.dev (antes en otro subdominio).
   Tokens nuevos de alcance minimo; despliegue sin depender del PC.
 
 ## 2.0.2 (correcciones de descarga, sin deploy ni tag)
@@ -336,6 +349,6 @@ como run 44972077685; la demo E2E y el despliegue siguen pendientes.
 - Version sincronizada a `1.0.0` entre paquete Python, Worker, OpenAPI, CLI, salud y MCP.
 
 ### Evidencia y limites
-- Worker desplegado en `https://clipoteca-worker.sc-plasticov.workers.dev` y 8 clips reales catalogados, incluidos Pexels, PeerTube e Issue #26 (`clip-000008`).
+- Worker desplegado y 8 clips reales catalogados, incluidos Pexels, PeerTube e Issue #26 (`clip-000008`).
 - Ejecuciones documentadas en [informe v1](docs/INFORME_V1.md), con pruebas de ingesta, importacion Worker, PeerTube, aporte y smoke.
 - No se afirma que las 15 fuentes devuelvan clips en todos los idiomas, ni que existan mediciones de facturacion. Esta entrada **no** constituye un tag, GitHub Release ni despliegue nuevo.

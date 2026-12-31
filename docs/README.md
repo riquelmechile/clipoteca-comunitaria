@@ -8,6 +8,7 @@ Empieza por el [README del repositorio](../README.md). Esta página ordena el re
 |---|---|
 | [ESTADO.md](ESTADO.md) | Qué funciona hoy, con qué evidencia y con qué límites. Es la referencia de estado; los demás documentos no la reemplazan |
 | [STUDIO.md](STUDIO.md) | Guía del motor y entrega de video |
+| [../android/README.md](../android/README.md) · [android/](android/) | App Android (vista previa): instalación, qué hace, compilación y un documento por tema |
 | [ROADMAP_V3.md](ROADMAP_V3.md) | Hitos de video, avances y pendientes |
 | [openapi.yaml](openapi.yaml) | Contrato REST `/v1` |
 | [mcp-tools.md](mcp-tools.md) | Las diez tools del servidor MCP |
@@ -56,3 +57,4 @@ Estos documentos describen el estado **en el momento de cada hito**. Sus cifras 
 | [M31_QA.md](M31_QA.md) | M31: control de calidad |
 | [M32_PUBLICACION.md](M32_PUBLICACION.md) | M32: indexado y entrega |
 | [M32_RENDER.md](M32_RENDER.md) | M32: workflow de entrega |
+| [android/A1_PROTOTIPO.md](android/A1_PROTOTIPO.md) | Primer prototipo de la app Android |

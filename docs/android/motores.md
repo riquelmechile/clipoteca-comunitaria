@@ -1,6 +1,6 @@
 # Motores opcionales en Android
 
-El editor manual y Supertonic local siguen disponibles sin claves. En Motores se elige el motor de guion y voz por
+El editor manual y Supertonic local siguen disponibles sin claves. En la pestaña Ajustes se elige el motor de guion y voz por
 defecto. Para crear un guion se selecciona tema, duración, formato y motor; el resultado se revisa en el editor.
 
 - Compatible con OpenAI: dirección HTTPS configurable, clave propia y modelo elegido por el usuario.
@@ -17,14 +17,14 @@ Con Nano y guion manual no se envían al proveedor de guion; con Supertonic la v
 La biblioteca, actualizaciones y descargas iniciales siguen usando internet según su función.
 Las claves no forman parte del guion, del borrador ni de los recibos compartidos.
 
-Las pruebas unitarias cubren análisis de escenas y tiempos por palabra. No se realizaron llamadas reales a proveedores
-en CI ni se verificó Gemini Nano en un teléfono, ni se validaron cargos, latencia, disponibilidad o exportación de video
-con ElevenLabs. La aceptación depende de pruebas en dispositivo con las claves del usuario.
+Las pruebas unitarias cubren análisis de escenas y tiempos por palabra. No se realizan llamadas reales a proveedores
+en CI. Gemini Nano se comprobó en un Galaxy Z Fold7 (31-dic-2026, modelo `nano-v4-fast`). No se validaron cargos,
+latencia, disponibilidad ni exportación de video con ElevenLabs. La aceptación depende de pruebas en dispositivo con las claves del usuario.
 La exportación/importación de configuración sin claves no se incluye.
 
 ## Diagnóstico de Gemini Nano
 
-En Motores, Clipoteca consulta `checkStatus()` de ML Kit al abrir la pantalla, al volver a primer plano
+En Ajustes, Clipoteca consulta `checkStatus()` de ML Kit al abrir la pantalla, al volver a primer plano
 y al pulsar Volver a comprobar. El cliente se crea una vez por proceso y se reutiliza.
 
 - AVAILABLE: modelo listo; se muestra su nombre si Android lo devuelve. Probar muestra el texto y el tiempo.

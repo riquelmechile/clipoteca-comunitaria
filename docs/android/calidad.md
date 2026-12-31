@@ -50,7 +50,7 @@ ese render, con aviso. Un clip rechazado por imagen no se vuelve a bajar ni a ju
 Comprobado fuera del teléfono con el modelo real: entradas `input_ids` y `pixel_values`, salidas de 512, y el
 tokenizador de Kotlin da los mismos identificadores que la librería de referencia en 19 textos.
 
-En Motores → Clips se puede descargar CLIP ViT-B/32 (156 MB; requiere 400 MB libres).
+En Ajustes → Clips se puede descargar CLIP ViT-B/32 (156 MB; requiere 400 MB libres).
 Está apagado por defecto; no descarga nada por sí solo. Respeta el ajuste solo con Wi-Fi.
 CLIP y ONNX Runtime se ejecutan en CPU local, sin enviar cuadros ni texto a un servidor.
 

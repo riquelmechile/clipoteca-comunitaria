@@ -89,6 +89,21 @@ Los tiempos por etapa de cada corrida quedan en `timings.json` del artefacto de 
 - Tipografía propia incrustada y franja de título adaptada al sujeto.
 - Hashes de miniaturas/storyboards desde M28 y reserva de ID para storyboards huérfanos tras rollback (ver [M32](M32_PUBLICACION.md)).
 
+## App Android (vista previa)
+
+La app está en `android/` y se distribuye como APK firmado en el release
+[`android`](https://github.com/riquelmechile/clipoteca-comunitaria/releases/tag/android), que también trae el aviso
+`latest.json` con el que la app se actualiza sola. No usa el Worker para armar videos: todo corre en el teléfono.
+
+- Comprobado en un Galaxy Z Fold7 con Android 17 (31 de diciembre de 2026): guion con Gemini Nano, búsqueda en
+  la biblioteca y en fuentes externas, voz local, música, montaje y revisión de calidad. Un video de 31 s se armó
+  en 50,6 s; uno de 67 s con la voz ya en caché, en 66,9 s. La generación de un clip de 6 s en el teléfono tomó
+  73,3 s.
+- Sin comprobar en otros teléfonos. La compilación de cada cambio corre en el workflow
+  [Android](https://github.com/riquelmechile/clipoteca-comunitaria/actions/workflows/android.yml); las pruebas
+  unitarias no reemplazan la prueba en un dispositivo.
+- El detalle, con lo que falta, está en [android/README.md](../android/README.md) y en [docs/android/](android/).
+
 ## Verificación de la versión 2.0.6
 
 El motor se ensayó en una rama temporal con permisos de solo lectura,

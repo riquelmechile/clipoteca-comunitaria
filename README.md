@@ -126,6 +126,13 @@ con el identificador. El identificador de Actions es su SHA-256, no el secreto.
 Consulta la [guía Studio](docs/STUDIO.md), el [workflow](docs/M32_RENDER.md)
 y el [roadmap v3](docs/ROADMAP_V3.md).
 
+## App Android (vista previa)
+
+El mismo recorrido, de la idea al MP4, dentro del teléfono: guion, voz, clips, música, títulos y subtítulos se arman en el dispositivo, sin servidor y sin cuenta. El guion se puede escribir a mano, con Gemini Nano en el propio teléfono o con un motor de nube y la clave del usuario; los clips salen de esta biblioteca, de fuentes externas o de la galería. En teléfonos con Snapdragon 8 Elite también puede generar una imagen o un clip desde un texto.
+
+- **Instalar:** APK firmado en el release [`android`](https://github.com/riquelmechile/clipoteca-comunitaria/releases/tag/android) (Android 8.0 o superior, arm64). Después se actualiza desde la misma app.
+- **Estado:** vista previa, probada en un solo teléfono (Galaxy Z Fold7). Qué hace, cómo se compila y qué falta comprobar: [android/README.md](android/README.md).
+
 ## Fuentes: lo medido, no lo prometido
 
 Medición del 22 de noviembre de 2026 desde GitHub Actions sobre `main`, con las pruebas en vivo [45082009984](https://github.com/riquelmechile/clipoteca-comunitaria/actions/runs/45082009984) (búsqueda en cuatro idiomas) y [45082001946](https://github.com/riquelmechile/clipoteca-comunitaria/actions/runs/45082001946) (descarga real de un video por fuente).
@@ -153,6 +160,7 @@ Que una fuente funcione hoy no garantiza que funcione mañana: los proveedores c
 | Reportar una vulnerabilidad | [Política de seguridad](SECURITY.md) |
 | Ver cómo se llegó hasta aquí | [Roadmap v1](docs/ROADMAP.md) · [Roadmap v2](docs/ROADMAP_V2.md) · [Roadmap v3](docs/ROADMAP_V3.md) · [Historial de cambios](CHANGELOG.md) |
 | Ejecutar el motor de video | [Studio](docs/STUDIO.md) · [Guion de ejemplo](docs/ejemplos/guion-minimo.json) |
+| Usar o compilar la app Android | [App Android](android/README.md) · [Documentos](docs/android/) |
 | Ver todo | [Índice de documentación](docs/README.md) |
 
 ## Qué no es
