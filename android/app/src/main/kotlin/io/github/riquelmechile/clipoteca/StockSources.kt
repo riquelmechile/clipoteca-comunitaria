@@ -149,7 +149,7 @@ internal class PixabaySource(context: Context, key: String) : StockSource(contex
 internal data class ResolvedClip(val file: File, val credit: ClipCredit,
     val approximate: Boolean = false, val foundBy: String = "",
     val inspection: ClipInspection = ClipInspection(), val relevance: TextRelevance.Evidence? = null,
-    val visual: VisualEvidence? = null)
+    val visual: VisualEvidence? = null, val indexless: Boolean = false)
 
 internal class ClipPool(private val context: Context, settings: EngineSettings,
     private val convertHls: suspend (File, File, VideoFormat) -> Unit,
@@ -206,6 +206,22 @@ internal class ClipPool(private val context: Context, settings: EngineSettings,
         private set
     var reviewSeconds = 0.0
         private set
+
+    var singlePassClips = 0
+        private set
+    var singlePassFallbacks = 0
+        private set
+    private var firstPassFailure: String? = null
+
+    fun recordPass(source: String, failure: String?) {
+        if (failure == null) singlePassClips++ else {
+            singlePassFallbacks++
+            if (firstPassFailure == null) {
+                firstPassFailure = failure
+                warnings += "Lectura en una pasada no disponible para un clip de $source: $failure"
+            }
+        }
+    }
 
     fun beginScene(replace: Boolean = false) {
         candidatesByBank.clear()
@@ -269,7 +285,7 @@ internal class ClipPool(private val context: Context, settings: EngineSettings,
 
         var fallback: ResolvedClip? = null
         var visualFallback: ResolvedClip? = null
-        val english = terms["en"].orEmpty().filter { it.isNotBlank() }.take(3)
+        val english = terms["en"].orEmpty().filter { it.isNotBlank() }.take(2)
         val prompt = english.takeIf { it.isNotEmpty() }?.joinToString(", ", prefix = "a photo of ")
 
         fun accepted(clip: ResolvedClip): ResolvedClip {
@@ -289,10 +305,12 @@ internal class ClipPool(private val context: Context, settings: EngineSettings,
             val started = now()
             val result = try {
                 val duration = durationMs(file)
-                val begin = RenderReuse.archiveStart(duration, remaining)
+                val indexless = file.fragmentedWithoutIndex()
+                val begin = if (indexless) 0L else RenderReuse.archiveStart(duration, remaining)
                 val length = RenderReuse.segmentMs(duration - begin, remaining)
                 MediaQuality.inspect(context, android.net.Uri.fromFile(file), begin, length,
-                    visualFrames = frames, visualLengthMs = duration, visualDeadline = deadline,
+                    visualFrames = frames, visualLengthMs = if (indexless) minOf(duration, length + 500) else duration,
+                    visualDeadline = deadline, onPass = { recordPass(credit.source, it) },
                     onVisualFailure = { error ->
                         visualReviewer?.disable(error)
                         visualReviewer?.warning?.let { warnings += it }
@@ -330,7 +348,7 @@ internal class ClipPool(private val context: Context, settings: EngineSettings,
             val start = now()
             val evidence = try {
                 visualReviewer.evaluate(frames, prompt, minOf(durationMs(clip.file), 120_000) / 1000.0,
-                    remaining / 1000.0, deadline)
+                    remaining / 1000.0, deadline, start = if (clip.indexless) 0.0 else null)
             } catch (e: Throwable) {
                 visualReviewer.disable(e)
                 null
@@ -373,7 +391,7 @@ internal class ClipPool(private val context: Context, settings: EngineSettings,
                 val frames = framesForReview()
                 val selected = try {
                     ResolvedClip(local, option.credit, isApproximate, option.foundBy,
-                        inspect(local, option.credit, frames), option.relevance)
+                        inspect(local, option.credit, frames), option.relevance, indexless = local.fragmentedWithoutIndex())
                 } catch (e: CancellationException) {
                     local.delete()
                     throw e
@@ -571,7 +589,7 @@ internal class ClipPool(private val context: Context, settings: EngineSettings,
                 previous.file.isFile && durationMs(previous.file) >= minimum) {
                 val frames = framesForReview()
                 val checked = previous.copy(inspection = inspect(previous.file, previous.credit, frames),
-                    visual = null)
+                    visual = null, indexless = previous.file.fragmentedWithoutIndex())
                 if (!reject(checked.inspection)) {
                     val reviewed = review(checked, frames)
                     if (!rejectVisual(reviewed)) return@withContext accepted(reviewed)
@@ -595,7 +613,8 @@ internal class ClipPool(private val context: Context, settings: EngineSettings,
             RenderReuse.allowed(previous.credit, excluded) && previous.file.isFile &&
             durationMs(previous.file) >= minimum) {
             val frames = framesForReview()
-            val checked = previous.copy(inspection = inspect(previous.file, previous.credit, frames), visual = null)
+            val checked = previous.copy(inspection = inspect(previous.file, previous.credit, frames), visual = null,
+                indexless = previous.file.fragmentedWithoutIndex())
             val reviewed = if (checked.inspection.bad) checked else review(checked, frames)
             if (!rejectVisual(reviewed)) return@withContext accepted(reviewed)
             return@withContext requireNotNull(visualAlternative())

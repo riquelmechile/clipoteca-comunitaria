@@ -242,7 +242,7 @@ internal class VisualReviewer(context: Context) : AutoCloseable {
         }
     }
 
-    private fun score(frames: List<VisualFrame>, prompt: String, duration: Double, length: Double): VisualEvidence {
+    private fun score(frames: List<VisualFrame>, prompt: String, duration: Double, length: Double, start: Double? = null): VisualEvidence {
         open()
         val positive = textEmbedding(prompt)
         val negatives = VisualScore.negatives.map(::textEmbedding)
@@ -259,16 +259,16 @@ internal class VisualReviewer(context: Context) : AutoCloseable {
             } / f.gray.size
             VisualScore.Frame(f.time, sims[i], probs[i], f.sharp, f.bright, diff)
         }
-        val window = VisualScore.chooseWindow(VisualScore.windows(series, duration, length)).first
-        val start = window?.start?.takeIf { duration >= length }?.let { (it * 1000).roundToLong() }
-        return VisualScore.summarize(series, start)
+        val window = VisualScore.chooseWindow(VisualScore.windows(series, duration, length, start)).first
+        val chosenStart = window?.start?.takeIf { duration >= length }?.let { (it * 1000).roundToLong() }
+        return VisualScore.summarize(series, chosenStart)
     }
 
     fun evaluate(frames: List<VisualFrame>, prompt: String, duration: Double, length: Double,
-        deadline: Long): VisualEvidence? {
+        deadline: Long, start: Double? = null): VisualEvidence? {
         if (!active || frames.isEmpty() || SystemClock.elapsedRealtime() >= deadline) return null
         val future = try {
-            worker.submit<VisualEvidence> { score(frames, prompt, duration, length) }
+            worker.submit<VisualEvidence> { score(frames, prompt, duration, length, start) }
         } catch (e: Throwable) {
             disable(e)
             return null

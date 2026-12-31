@@ -178,6 +178,7 @@ internal fun VideoScreen(
                     }
                     if (technical) {
                     Text("Medición",style=MaterialTheme.typography.titleLarge)
+                    Text("Clips leídos en una pasada: ${m.singlePassClips} (${m.singlePassFallbacks} por el camino anterior)")
                     Text(m.model+"; Android "+m.android)
                     Text("RAM: "+uiDecimal(m.ramBytes/1073741824.0)+" GiB")
                     Text("Estado térmico: "+(m.thermalStart?.toString()?:"N/D")+" → "+(m.thermalEnd?.toString()?:"N/D"))
@@ -376,6 +377,8 @@ private fun share(context: Context, m: Measurement) {
         put("aligned_lines", m.alignedLines)
         put("weighted_lines", m.weightedLines)
         put("retried_lines", m.retriedLines)
+        put("single_pass_clips", m.singlePassClips)
+        put("single_pass_fallbacks", m.singlePassFallbacks)
         putJsonArray("voice_warnings") {
             m.warnings.filter { it.startsWith("Voz:") || it.contains("subtítulos sin tiempos reales") }
                 .forEach { add(it) }

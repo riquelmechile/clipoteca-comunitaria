@@ -15,6 +15,7 @@ import java.util.concurrent.SynchronousQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 
@@ -46,11 +47,15 @@ internal object MediaQuality {
         context: Context, uri: Uri, beginMs: Long, lengthMs: Long, photo: Boolean = false,
         visualFrames: MutableList<VisualFrame>? = null, visualLengthMs: Long = 0,
         visualDeadline: Long = Long.MAX_VALUE, onVisualFailure: ((Throwable) -> Unit)? = null,
+        onPass: ((String?) -> Unit)? = null,
     ): ClipInspection = withContext(Dispatchers.IO) {
         val started = SystemClock.elapsedRealtime()
         // No new frame is requested after the budget; the caller waits a little longer for the one in flight.
-        val budget = started + 1500
+        var budget = started + 1500
         val deadline = if (visualFrames == null) started + 2500 else minOf(started + 3000, visualDeadline)
+        val waitUntil = AtomicLong(deadline)
+        val passOutcome = AtomicReference<String?>(null)
+        val passUsed = java.util.concurrent.atomic.AtomicBoolean(false)
         val captured = mutableListOf<VisualFrame>()
         val ordinary = AtomicReference<ClipInspection?>(null)
         val visualFailure = AtomicReference<Throwable?>(null)
@@ -69,6 +74,51 @@ internal object MediaQuality {
                     val frame = try { gray(bitmap) } finally { bitmap.recycle() }
                     ClipQuality.series(listOf(FrameSample(0.0, frame)), photo = true)
                 } else {
+                    val count = if (lengthMs < 500) 1 else (ceil(lengthMs / 500.0).toInt() + 1).coerceIn(2, 12)
+                    val full = visualLengthMs.coerceIn(0, 120_000)
+                    val visualCount = if (full < 500) 1 else (ceil(full / 500.0).toInt() + 1).coerceIn(2, 12)
+                    val times = if (visualFrames == null || full == 0L) emptyList() else
+                        (0 until visualCount).map { i ->
+                            if (visualCount == 1) full / 2 else (full * i / (visualCount - 1))
+                                .coerceAtMost(full - 1)
+                        }.distinct()
+                    val offsets = (0 until count).map { i ->
+                        if (count == 1) lengthMs / 2.0 else lengthMs.toDouble() * i / (count - 1)
+                    }
+                    val qualityTimes = offsets.map { beginMs + it.toLong().coerceAtMost((lengthMs - 1).coerceAtLeast(0)) }
+                    val requested = (qualityTimes + times).distinct().sorted()
+                    if (requested.isNotEmpty() && requested.last() - requested.first() <= 30_000) {
+                        val samples = sortedMapOf<Long, FrameSample>()
+                        fun quality(): ClipInspection {
+                            val list = samples.values.toList()
+                            val center = samples[qualityTimes[count / 2]]?.frame ?: list.getOrNull(list.size / 2)?.frame
+                            return ClipQuality.series(list, center = center, exact = true)
+                        }
+                        passUsed.set(true)
+                        val pass = FramePass.read(context, uri, requested, minOf(started + 2500, deadline)) { time, bitmap ->
+                            if (time in qualityTimes) {
+                                samples[time] = FrameSample((time - beginMs) / 1000.0, gray(bitmap))
+                                ordinary.set(quality())
+                            }
+                            if (time in times && captured.size < 12) {
+                                try {
+                                    val frame = VisualFrame.from(bitmap, time / 1000.0)
+                                    synchronized(captured) { captured += frame }
+                                } catch (e: Throwable) {
+                                    visualFailure.compareAndSet(null, e)
+                                }
+                            }
+                        }
+                        if (pass.failure == null && pass.delivered > 0) return@submit quality()
+                        passOutcome.set(pass.failure ?: "No se obtuvieron cuadros")
+                        if (Thread.currentThread().isInterrupted) return@submit quality()
+                        // Keep partial quality as backup, but do not mix two sampling methods.
+                        synchronized(captured) { captured.clear() }
+                        visualFailure.set(null)
+                        val now = SystemClock.elapsedRealtime()
+                        budget = maxOf(budget, now + 1000)
+                        waitUntil.set(maxOf(deadline, now + 1000))
+                    }
                     val retriever = MediaMetadataRetriever()
                     try {
                         retriever.setDataSource(context, uri)
@@ -76,14 +126,6 @@ internal object MediaQuality {
                             .orEmpty().lowercase()
                         // For Matroska and WebM the platform returns key frames only, whatever time is asked.
                         val exact = "webm" !in mime && "matroska" !in mime
-                        val count = if (lengthMs < 500) 1 else (ceil(lengthMs / 500.0).toInt() + 1).coerceIn(2, 12)
-                        val full = visualLengthMs.coerceIn(0, 120_000)
-                        val visualCount = if (full < 500) 1 else (ceil(full / 500.0).toInt() + 1).coerceIn(2, 12)
-                        val times = if (visualFrames == null || full == 0L) emptyList() else
-                            (0 until visualCount).map { i ->
-                                if (visualCount == 1) full / 2 else (full * i / (visualCount - 1))
-                                    .coerceAtMost(full - 1)
-                            }.distinct()
                         fun capture(bitmap: Bitmap, time: Long) {
                             if (visualFrames == null || captured.size >= 12) return
                             try {
@@ -121,7 +163,7 @@ internal object MediaQuality {
                         val middleTime = times.getOrNull(times.size / 2)
                         val orderedTimes = listOfNotNull(middleTime) + times.filter { it != middleTime }
                         for (time in orderedTimes) {
-                            if (SystemClock.elapsedRealtime() >= deadline - 250 ||
+                            if (SystemClock.elapsedRealtime() >= waitUntil.get() - 250 ||
                                 Thread.currentThread().isInterrupted || visualFailure.get() != null) break
                             if (captured.any { it.time == time / 1000.0 }) continue
                             try {
@@ -144,12 +186,18 @@ internal object MediaQuality {
             return@withContext ClipInspection()
         }
         val result = try {
-            future.get((deadline - SystemClock.elapsedRealtime()).coerceAtLeast(1), TimeUnit.MILLISECONDS)
+            try {
+                future.get((deadline - SystemClock.elapsedRealtime()).coerceAtLeast(1), TimeUnit.MILLISECONDS)
+            } catch (e: java.util.concurrent.TimeoutException) {
+                if (waitUntil.get() <= deadline) throw e
+                future.get((waitUntil.get() - SystemClock.elapsedRealtime()).coerceAtLeast(1), TimeUnit.MILLISECONDS)
+            }
         } catch (_: Exception) {
             ordinary.get() ?: ClipInspection()
         } finally {
             if (!future.isDone) future.cancel(true)
         }
+        if (passUsed.get()) onPass?.invoke(passOutcome.get())
         visualFailure.get()?.let { onVisualFailure?.invoke(it) }
         if (visualFailure.get() == null && result.reviewed) synchronized(captured) {
             visualFrames?.addAll(captured.sortedBy { frame -> frame.time })

@@ -75,7 +75,8 @@ data class Measurement(val seconds:Map<String,Double>,val model:String,val andro
                        val voiceGainDb: Double = 0.0, val voiceSynthesized: Int = 0,
                        val voiceCacheHits: Int = 0, val voiceTrimmedSeconds: Double = 0.0,
                        val quality: List<QualityGate> = emptyList(),
-                       val alignedLines: Int = 0, val weightedLines: Int = 0, val retriedLines: Int = 0)
+                       val alignedLines: Int = 0, val weightedLines: Int = 0, val retriedLines: Int = 0,
+                       val singlePassClips: Int = 0, val singlePassFallbacks: Int = 0)
 data class RenderState(val stage:String="", val running:Boolean=false,val progress:Float=0f,
                        val error:String?=null,val movie:Uri?=null,val measurement: Measurement? = null, val benchmark: VoiceBenchmark? = null)
 object RenderStore {

@@ -675,7 +675,7 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
                         (seconds * 1000).roundToLong()
                     } else if (input.source == Source.BIBLIOTECA) {
                         val duration = withContext(Dispatchers.IO) { durationMs(requireNotNull(path)) }
-                        previous?.visual?.startMs?.coerceIn(0L, (duration - remaining).coerceAtLeast(0L))
+                        if (previous?.indexless == true) 0L else previous?.visual?.startMs?.coerceIn(0L, (duration - remaining).coerceAtLeast(0L))
                             ?: RenderReuse.archiveStart(duration, remaining)
                     } else 0L
                     val mediaUri = if (input.source == Source.VIDEO) requireNotNull(input.uri)
@@ -703,7 +703,8 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
                         requireNotNull(previous).inspection
                     } else {
                         val review = clock.begin()
-                        val checked = MediaQuality.inspect(context, mediaUri, begin, ms, image)
+                        val checked = MediaQuality.inspect(context, mediaUri, begin, ms, image,
+                             onPass = { pool.recordPass("medio propio", it) })
                         end("revision_clips", review)
                         val key = RenderReuse.fingerprint(input.uri.toString())
                         val others = images.values.flatten()
@@ -757,7 +758,7 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
                             val named = previous?.credit?.let { "el clip de ${it.source} (${it.id})" } ?: "tu video"
                             if (input.source == Source.BIBLIOTECA) start = RenderReuse.unseekableStart(start)
                             pool.warnings += "Escena ${i + 1}: $named no trae índice para saltar; " +
-                                "se leyó desde el principio y parte en el segundo ${start / 1000}"
+                                "se leyó desde el principio y parte en el segundo ${String.format(java.util.Locale.forLanguageTag("es-CL"), "%.1f", start / 1000.0)}"
                             prepare(unseekable = true)
                         }
                     } catch (e: CancellationException) {
@@ -880,7 +881,8 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
                 req.settings.musicKind, req.settings.effectiveGenre, req.effectiveSeed(),
                 audioData.keyName, audioData.mode, audioData.tempo, audioData.voiceGainDb,
                 audioData.synthesized, audioData.cacheHits, audioData.removedSeconds, quality,
-                audioData.alignedLines, audioData.weightedLines, audioData.retriedLines)
+                audioData.alignedLines, audioData.weightedLines, audioData.retriedLines,
+                singlePassClips = pool.singlePassClips, singlePassFallbacks = pool.singlePassFallbacks)
             withContext(Dispatchers.IO) {
                 if (StatFs(dir.path).availableBytes > 64L * 1024 * 1024) {
                     LastRenderCache.store(context, dir, cacheKey, visualKey, audioData, prepared, sceneResults, visuals)
