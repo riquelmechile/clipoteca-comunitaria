@@ -122,11 +122,29 @@ En el siglo diecisiete los comerciantes venecianos llevaron el café a Europa y 
 """
     private const val ANCHOR = """
 ## Tarea
-Elige una sola cosa concreta que se pueda filmar y muestre el tema.
+Di de qué trata el tema con su palabra principal, la que se escribiría para buscar videos de eso.
 ## Reglas
-- Cuatro líneas: es:, en:, zh: y ru:; UNA cosa de una o dos palabras por idioma.
+- Cuatro líneas: es:, en:, zh: y ru:; UNA cosa de una o dos palabras por idioma, la misma en los cuatro.
+- Es la cosa que el tema nombra, traducida; no otra que la acompañe o se le parezca.
 ## Ejemplo
-Tema: el café
+Tema: el café en Colombia
+es: café
+en: coffee
+zh: 咖啡
+ru: кофе
+## Tema
+<tema>
+{topic}
+</tema>
+"""
+    private const val ANCHOR_WORDS = """
+## Tarea
+Di de qué trata el tema con su palabra principal, la que se escribiría para buscar videos de eso.
+## Reglas
+- Cuatro líneas: es:, en:, zh: y ru:; UNA cosa de una o dos palabras por idioma, la misma en los cuatro.
+- Tiene que ser una de estas palabras del tema, traducida a cada idioma: {words}.
+## Ejemplo
+Tema: el café en Colombia
 es: café
 en: coffee
 zh: 咖啡
@@ -182,6 +200,7 @@ Resume el tema en una frase de hasta 25 palabras. Conserva nombres propios y fec
     private val stopWords = setOf(
         "el", "la", "los", "las", "un", "una", "unos", "unas", "de", "del", "a", "al", "en", "por",
         "para", "con", "sin", "y", "e", "o", "u", "que", "se", "su", "sus", "es", "como", "sobre",
+        "the", "and", "for", "with", "from", "about",
     )
     private fun words(value: String) = value.split(Regex("\\s+")).filter { it.isNotBlank() }
 
@@ -211,6 +230,31 @@ Resume el tema en una frase de hasta 25 palabras. Conserva nombres propios y fec
                 else -> word
             }
         }.toList()
+
+    /** The words of [topic] as typed that say what it is about, to show them to the model. */
+    private fun topicWords(topic: String): List<String> = Regex("[\\p{L}\\p{M}]+").findAll(topic)
+        .map { it.value }
+        .filter { word -> SearchTerms.normalize(word).let { it.length > 2 && it !in stopWords } }
+        .distinctBy(SearchTerms::normalize).take(6).toList()
+
+    private val han = Regex("[\u3400-\u9fff]")
+
+    /**
+     * Whether [anchor], the topic said in several languages, names the [topic] itself and not
+     * something that goes with it: in one of the languages it shares a word with the topic. Asked
+     * for something to film about «el cigarro tabaco», a small model answered «humo», and the search
+     * for «factories smoke» brought factory chimneys. Chinese has no spaces between words, so there
+     * the answer has to appear inside the topic. A topic with no word to compare passes.
+     */
+    fun namesTopic(anchor: Collection<String>, topic: String): Boolean {
+        val named = contentWords(topic).toSet()
+        if (named.isEmpty()) return true
+        val whole = SearchTerms.normalize(topic)
+        return anchor.any { value ->
+            val key = SearchTerms.normalize(value)
+            if (han.containsMatchIn(key)) key in whole else contentWords(value).any { it in named }
+        }
+    }
 
     /**
      * Whether [idea] says again what one of [earlier] already covers: it opens with the same word, or
@@ -376,17 +420,42 @@ Resume el tema en una frase de hasta 25 palabras. Conserva nombres propios y fec
             val anchorExample = listOf("café", "coffee", "咖啡", "кофе")
             val imageExample = listOf("sacos de café", "barco mercante", "coffee sacks", "merchant ship",
                 "咖啡袋", "商船", "мешки кофе", "торговое судно")
+            fun anchorOf(raw: String): Map<String, String> = languages.mapIndexedNotNull { i, lang ->
+                // A model that names two things still gave a usable first one.
+                val value = terms(raw, lang).firstOrNull()
+                value?.takeIf { words(it).size <= 2 &&
+                    (coffee || SearchTerms.normalize(it) != SearchTerms.normalize(anchorExample[i])) }
+                    ?.let { lang to it }
+            }.toMap()
+            fun said(values: Map<String, String>) = values.entries.joinToString(", ") { "${it.key}: ${it.value}" }
             diagnostic.anchor = try {
-                call("ancla", 0, 1, fill(ANCHOR, "topic" to topic), 48, 0.2f) { raw ->
-                    val values = languages.mapIndexedNotNull { i, lang ->
-                        // A model that names two things still gave a usable first one.
-                        val value = terms(raw, lang).firstOrNull()
-                        value?.takeIf { words(it).size <= 2 &&
-                            (coffee || SearchTerms.normalize(it) != SearchTerms.normalize(anchorExample[i])) }
-                            ?.let { lang to it }
-                    }.toMap()
-                    values to if (values.isEmpty()) "rechazada: ancla inválida"
-                    else "aceptada: " + values.entries.joinToString(", ") { "${it.key}: ${it.value}" }
+                val first = call("ancla", 0, 1, fill(ANCHOR, "topic" to topic), 48, 0.2f) { raw ->
+                    val values = anchorOf(raw)
+                    values to when {
+                        values.isEmpty() -> "rechazada: ancla inválida"
+                        namesTopic(values.values, topic) -> "aceptada: " + said(values)
+                        else -> "no nombra el tema: " + said(values)
+                    }
+                }
+                if (first.isEmpty() || namesTopic(first.values, topic)) first else {
+                    // The answer goes with the topic without naming it: asked once more with the words of
+                    // the topic spelled out. Without a better answer the first one stays.
+                    val second = try {
+                        call("ancla", 0, 2, fill(ANCHOR_WORDS, "topic" to topic,
+                            "words" to topicWords(topic).joinToString(", ")), 48, 0.2f) { raw ->
+                            val values = anchorOf(raw)
+                            values to when {
+                                values.isEmpty() -> "rechazada: ancla inválida; queda la anterior"
+                                namesTopic(values.values, topic) -> "aceptada: " + said(values)
+                                else -> "tampoco nombra el tema; queda la anterior: " + said(values)
+                            }
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        emptyMap()
+                    }
+                    if (second.isNotEmpty() && namesTopic(second.values, topic)) second else first
                 }
             } catch (e: CancellationException) {
                 throw e

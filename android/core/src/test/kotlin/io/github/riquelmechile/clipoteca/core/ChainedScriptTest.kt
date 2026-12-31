@@ -32,12 +32,14 @@ class ChainedScriptTest {
         override val capabilities = Capabilities(false, false, false)
         val options = mutableListOf<GenerationOptions>()
         var anchor = ""
+        var anchorAgain: String? = null
         val prompts = mutableListOf<String>()
         override suspend fun generate(
             system: String, prompt: String, options: GenerationOptions,
         ): GenerationResponse {
             this.options += options
             prompts += prompt
+            if ("una de estas palabras del tema" in prompt) return GenerationResponse(anchorAgain ?: anchor, "STOP")
             if ("UNA cosa de una o dos palabras" in prompt) return GenerationResponse(anchor, "STOP")
             val item = responses.removeAt(0)
             if (item is Exception) throw item
@@ -171,6 +173,36 @@ class ChainedScriptTest {
         // With more terms than fit, the plain ones still come third and fourth.
         assertEquals(listOf("kids soccer", "stadium soccer", "kids", "stadium"),
             SearchTerms.anchorTerms(listOf("kids", "stadium", "crowd", "ball"), "soccer", "en"))
+    }
+
+    @Test fun anchorThatDoesNotNameTheTopicIsAskedAgain() {
+        // What a small model answered for «el cigarro tabaco» on the test phone.
+        val smoke = "es: humo\nen: smoke\nzh: 烟\nru: курение"
+        assertFalse(ChainedScript.namesTopic(listOf("humo", "smoke", "烟", "курение"), "el cigarro tabaco"))
+        assertTrue(ChainedScript.namesTopic(listOf("cigarro", "cigarette", "香烟", "сигарета"), "el cigarro tabaco"))
+        assertTrue(ChainedScript.namesTopic(listOf("fútbol", "soccer", "足球", "футбол"), "the soccer latinoamerica"))
+        assertTrue(ChainedScript.namesTopic(listOf("fútbol", "football"), "el futbol y la historia"))
+        assertTrue(ChainedScript.namesTopic(listOf("inversión", "investment"), "inversiones"))
+        assertTrue(ChainedScript.namesTopic(listOf("coffee", "咖啡"), "咖啡的历史"))
+        assertFalse(ChainedScript.namesTopic(listOf("the game"), "the soccer latinoamerica"))
+        assertTrue(ChainedScript.namesTopic(listOf("robot"), "IA"))
+
+        val better = Fake(responses(8)).apply {
+            anchor = smoke
+            anchorAgain = "es: cigarro\nen: cigarette\nzh: 香烟\nru: сигарета"
+        }
+        val log = ChainDiagnostic()
+        create(better, diagnostic = log, topic = "el cigarro tabaco")
+        assertEquals("cigarette", log.anchor["en"])
+        assertTrue(better.prompts.any { "una de estas palabras del tema, traducida a cada idioma: cigarro, tabaco." in it })
+        assertEquals(19, log.calls)
+
+        // Without a better second answer the first one stays.
+        val same = Fake(responses(8)).apply { anchor = smoke }
+        val kept = ChainDiagnostic()
+        create(same, diagnostic = kept, topic = "el cigarro tabaco")
+        assertEquals("smoke", kept.anchor["en"])
+        assertEquals(19, kept.calls)
     }
 
     @Test fun outlineLeavesOutIdeasThatSayTheSameAgain() {

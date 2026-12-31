@@ -36,8 +36,8 @@ verificación cruzada, clases de Wikidata ni concurrencia por host de related.py
 
 ## Ancla del tema en el guion local
 
-Después del temario, el guion por tareas cortas pide una sola vez un ancla filmable por idioma
-(español, inglés, chino simplificado y ruso), de una o dos palabras. La tarea de imágenes
+Después del temario, el guion por tareas cortas pide el ancla: la palabra principal del tema en
+cada idioma (español, inglés, chino simplificado y ruso), de una o dos palabras. La tarea de imágenes
 también recibe el tema completo. Si hay un ancla válida, los dos primeros términos que no la incluyan
 generan una variante calificada que va primero: por ejemplo, `kids playing soccer` antes de
 `kids playing`. Solo se califican dos para que los términos originales queden dentro de los
@@ -45,6 +45,18 @@ cuatro que se prueban por idioma: si la búsqueda con el tema no encuentra nada,
 Sin duplicados, hasta cuatro términos por idioma, de hasta cuatro palabras y 40 caracteres.
 Si el modelo nombra dos cosas como ancla, se usa la primera. Si la respuesta
 no es válida, el idioma queda sin ancla. El diagnóstico copiable incluye el paso y las anclas.
+
+El ancla tiene que nombrar el tema, no algo que lo acompañe. Antes se pedía «una cosa que se pueda
+filmar y muestre el tema»; para «el cigarro tabaco» Gemini Nano respondió «humo / smoke», la
+escena de la manufactura buscó «factories smoke» y recibió chimeneas de fábrica (render del
+31-dic-2026). Ahora se pide la palabra principal del tema y la respuesta se comprueba
+(`ChainedScript.namesTopic`): en alguno de los idiomas tiene que compartir una palabra con el
+tema, sin contar artículos ni plurales; en chino, que no separa palabras, tiene que aparecer
+dentro del tema. Si no la comparte, se pregunta una vez más dando las palabras del tema («una de
+estas palabras del tema, traducida a cada idioma: cigarro, tabaco»). Si la segunda respuesta
+tampoco nombra el tema, queda la primera: un sinónimo es un ancla aceptable y no se puede
+distinguir de otra cosa sin el modelo. Es una llamada más solo en ese caso.
+
 La búsqueda por rondas y la dispersión entre escenas siguen funcionando. Los motores de nube
 y guiones manuales no solicitan anclas.
 
