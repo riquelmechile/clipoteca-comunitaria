@@ -166,15 +166,40 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
             val raw = File(dir, "mixed.pcm")
             val normalized = File(dir, "normalized.pcm")
             val mixStart = clock.begin()
-            progress("Mezcla PCM", 0.30f)
+            val withMusic = req.settings.musicEnabled
+            progress(if (withMusic) "Música" else "Mezcla PCM", 0.30f)
             val levels = withContext(Dispatchers.IO) {
+                val coroutine = currentCoroutineContext()
+                val frameCount = (total * rate).roundToInt()
+                val musicStart = clock.begin()
+                val bed = if (withMusic) MusicBed(script.music.mood, script.music.bpm, total,
+                    cuts.map { it.start }, check = { coroutine.ensureActive() }) else null
+                if (bed != null) end("musica", musicStart)
+                val mixer = MusicMixer(req.settings.musicVolume)
+                val musicBlock = FloatArray(4096)
+                progress(if (withMusic) "Música · Mezcla PCM" else "Mezcla PCM", 0.33f)
                 DataOutputStream(raw.outputStream().buffered()).use { out ->
                     var position = 0
+                    fun write(sample: Float) {
+                        if (position >= frameCount) return
+                        if (bed == null) {
+                            out.writeFloat(sample)
+                        } else {
+                            val offset = position % musicBlock.size
+                            if (offset == 0) {
+                                coroutine.ensureActive()
+                                val begin = clock.begin()
+                                bed.fill(position, musicBlock, min(musicBlock.size, frameCount - position))
+                                clock.end("musica", begin)
+                            }
+                            out.writeFloat(mixer.mix(sample, musicBlock[offset]))
+                        }
+                        position++
+                    }
                     suspend fun silence(until: Int) {
-                        while (position < until) {
+                        while (position < min(until, frameCount)) {
                             if (position % 4096 == 0) currentCoroutineContext().ensureActive()
-                            out.writeFloat(0f)
-                            position++
+                            write(0f)
                         }
                     }
                     for ((i, line) in lines.withIndex()) {
@@ -183,20 +208,19 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
                             FloatArray(line.count) { input.readFloat() }
                         }
                         val count = (line.seconds * rate).roundToInt()
-                        for (j in 0 until count) {
+                        for (j in 0 until min(count, frameCount - position)) {
                             if (j % 4096 == 0) currentCoroutineContext().ensureActive()
                             val src = j.toDouble() * line.rate / rate
                             val l = src.toInt().coerceIn(0, samples.lastIndex)
                             val r = min(l + 1, samples.lastIndex)
-                            out.writeFloat((samples[l] + (samples[r] - samples[l]) * (src - l)).toFloat())
-                            position++
+                            write((samples[l] + (samples[r] - samples[l]) * (src - l)).toFloat())
                         }
                         line.file.delete()
                     }
-                    silence((total * rate).roundToInt())
+                    silence(frameCount)
                 }
-                val coroutine = currentCoroutineContext()
-                Loudness.normalizeFile(raw, normalized, rate, check = { coroutine.ensureActive() })
+                Loudness.normalizeFile(raw, normalized, rate, target = -14.0,
+                    ceiling = if (withMusic) -1.5 else -1.0, check = { coroutine.ensureActive() })
             }
             raw.delete()
             val wav = File(dir, "voice.wav")
@@ -400,12 +424,20 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
                 requireNotNull(context.getSystemService(ActivityManager::class.java)).getMemoryInfo(it)
             }
             val seconds = clock.snapshot().toMutableMap()
-            listOf("descarga_clips", "lectura_local", "pausa_termica").forEach { seconds.putIfAbsent(it, 0.0) }
+            listOf("descarga_clips", "lectura_local", "pausa_termica", "musica").forEach {
+                seconds.putIfAbsent(it, 0.0)
+            }
+            val mixWarnings = if (req.settings.musicEnabled &&
+                (audioData.level == null || abs(audioData.level + 14.0) > 1.0 ||
+                    audioData.peak == null || audioData.peak > -1.4)) {
+                listOf("Mezcla: sonoridad o pico fuera del objetivo de −14 LUFS y −1,5 dBTP")
+            } else emptyList()
             val measurement = Measurement(seconds, Build.MODEL, Build.VERSION.RELEASE, ram.totalMem,
                 initial, thermal(), output.length(), audioData.label, audioData.level, audioData.peak, audioData.timings,
                 script.aspect, cuts.size, total, reusedScenes, thermalStages, req.settings.scriptEngine,
-                credits.values.toList(), sceneResults, pool.warnings.toList(),
-                publicationText(script.title, credits.values.toList()))
+                credits.values.toList(), sceneResults, pool.warnings.toList() + mixWarnings,
+                publicationText(script.title, credits.values.toList()), req.settings.musicEnabled,
+                script.music.mood, script.music.bpm, req.settings.musicVolume)
             withContext(Dispatchers.IO) {
                 if (StatFs(dir.path).availableBytes > 64L * 1024 * 1024) {
                     LastRenderCache.store(context, dir, cacheKey, audioData, prepared, sceneResults, visuals)

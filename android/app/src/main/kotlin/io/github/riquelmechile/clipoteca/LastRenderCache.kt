@@ -32,7 +32,7 @@ internal fun renderKey(req: Request, context: Context): String {
     return RenderReuse.fingerprint(
         req.inputs.map { listOf(it.scene.id, it.scene.say, it.scene.caption) }.toString(),
         req.settings.music.toString(), req.settings.voice.toString(), req.voiceEngine, req.allowSilence.toString(),
-        voice,
+        voice, req.settings.musicEnabled.toString(), req.settings.musicVolume.toString(),
     )
 }
 

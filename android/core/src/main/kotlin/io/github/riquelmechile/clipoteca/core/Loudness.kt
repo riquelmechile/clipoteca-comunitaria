@@ -61,11 +61,11 @@ object Loudness {
         check: () -> Unit = {}
     ): FileLevel {
         require(rate >= 8000 && file.length() % 4L == 0L)
-        require(file.length() / 4 <= rate * 301L)
+        require(file.length() / 4 <= rate * AppVideo.MAX_SECONDS.toLong() + rate)
         val block = (rate * 0.4).roundToInt()
         val hop = (rate * 0.1).roundToInt()
         val ring = DoubleArray(block)
-        val powers = DoubleArray(3011)
+        val powers = DoubleArray((file.length() / 4 / hop + 1).toInt())
         var count = 0
         var sum = 0.0
         var index = 0

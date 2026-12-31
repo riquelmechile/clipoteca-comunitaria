@@ -274,6 +274,9 @@ internal class ClipPool(private val context: Context, settings: EngineSettings,
                 return local
             } catch (e: CancellationException) {
                 throw e
+            } catch (e: StockError) {
+                warnings += bank.name + ": " + e.message.orEmpty()
+                return null
             } catch (_: Exception) {
                 warnings += bank.name + ": no se pudo descargar un clip válido"
                 return null
@@ -284,7 +287,9 @@ internal class ClipPool(private val context: Context, settings: EngineSettings,
 
         val libraryName = "Biblioteca de Clipoteca"
         val sources = (if (mode == ClipMode.BANKS) emptyList() else listOf(libraryName)) + banks.map { it.name }
-        val plan = SearchTerms.plan(sources, terms)
+        val plan = SearchTerms.plan(sources, terms).filter {
+            it.source != libraryName || it.language in listOf("es", "en")
+        }
         for (step in plan) {
             if (now() >= searchDeadline) break
             val foundBy = step.source + " con «" + step.term + "» (" + step.language + ")"
@@ -315,25 +320,35 @@ internal class ClipPool(private val context: Context, settings: EngineSettings,
                 } else {
                     val bank = banks.first { it.name == step.source }
                     val seen = candidatesByBank.getOrPut(bank.name) { mutableSetOf() }
-                    val key = listOf(bank.name, step.language, step.term, bank.cacheOrientation(orientation))
-                    val candidates = memory[key] ?: bank.search(step.term, orientation, step.language)
-                        .also { memory[key] = it }
-                    for (candidate in candidates) {
-                        if (!RenderReuse.allowed(candidate.credit, excluded)) continue
-                        if (replacing && candidate.credit.key in used) continue
-                        // Cap fresh download attempts, not discovery of text matches in later languages.
-                        val match = SearchTerms.matches(terms, candidate.text)
-                        if (match && candidate.credit.key !in seen && seen.size >= (if (replacing) 12 else 4))
-                            continue
-                        if (match) seen.add(candidate.credit.key)
-                        val option = Option(candidate.credit, candidate.text, foundBy, candidate.seconds) { size ->
-                            loadBank(bank, candidate, orientation, size)
+                    val directions = if (bank is PexelsSource && orientation == "portrait") {
+                        listOf("portrait", "landscape")
+                    } else listOf(orientation)
+                    for (direction in directions) {
+                        if (now() >= searchDeadline) break
+                        val detail = if (direction != orientation) "$foundBy · horizontal" else foundBy
+                        if (direction != orientation) attemptedSteps += detail
+                        val key = listOf(bank.name, step.language, step.term, bank.cacheOrientation(direction))
+                        val candidates = memory[key] ?: bank.search(step.term, direction, step.language)
+                            .also { memory[key] = it }
+                        for (candidate in candidates) {
+                            if (!RenderReuse.allowed(candidate.credit, excluded)) continue
+                            if (replacing && candidate.credit.key in used) continue
+                            // Cap fresh download attempts, not discovery of text matches in later languages.
+                            val match = SearchTerms.matches(terms, candidate.text)
+                            if (match && candidate.credit.key !in seen && seen.size >= (if (replacing) 12 else 4))
+                                continue
+                            if (match) seen.add(candidate.credit.key)
+                            val option = Option(candidate.credit, candidate.text, detail, candidate.seconds) { size ->
+                                loadBank(bank, candidate, direction, size)
+                            }
+                            consider(option)?.let { return@withContext it }
                         }
-                        consider(option)?.let { return@withContext it }
                     }
                 }
             } catch (e: CancellationException) {
                 throw e
+            } catch (e: StockError) {
+                warnings += step.source + ": " + e.message.orEmpty()
             } catch (_: Exception) {
                 warnings += step.source + ": respuesta inválida o sin red"
             }

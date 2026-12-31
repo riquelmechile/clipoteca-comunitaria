@@ -16,7 +16,9 @@ data class DraftSettings(
     val aspect: String = "9:16",
     val music: Music = Music(),
     val voice: Voice = Voice(),
-    val scriptEngine: String = "Sin IA"
+    val scriptEngine: String = "Sin IA",
+    val musicEnabled: Boolean = true,
+    val musicVolume: Double = 0.55,
 )
 data class Input(val scene: Scene, val source: Source=Source.BIBLIOTECA, val uri:Uri?=null,
                  val start:String="0", val motion:String="auto", val framing:String="cover", val search:String="", val excluded: Set<String> = emptySet(),
@@ -57,7 +59,9 @@ data class Measurement(val seconds:Map<String,Double>,val model:String,val andro
                        val credits: List<ClipCredit> = emptyList(),
                        val scenes: List<SceneResult> = emptyList(),
                        val warnings: List<String> = emptyList(),
-                       val description: String = "")
+                       val description: String = "",
+                       val musicEnabled: Boolean = true, val musicMood: String = "upbeat",
+                       val musicBpm: Int = 120, val musicVolume: Double = 0.55)
 data class RenderState(val stage:String="", val running:Boolean=false,val progress:Float=0f,
                        val error:String?=null,val movie:Uri?=null,val measurement: Measurement? = null, val benchmark: VoiceBenchmark? = null)
 object RenderStore {
@@ -81,7 +85,10 @@ object RenderStore {
             settings.value = DraftSettings(script.title, script.aspect, script.music, script.voice,
                 root["script_engine"]?.jsonPrimitive?.contentOrNull?.takeIf { value ->
                     ScriptEngine.entries.any { it.label == value }
-                } ?: "Sin IA")
+                } ?: "Sin IA",
+                root["music_enabled"]?.jsonPrimitive?.booleanOrNull ?: true,
+                root["music_volume"]?.jsonPrimitive?.doubleOrNull?.takeIf { it in listOf(0.35, 0.55, 0.8) }
+                    ?: 0.55)
             inputs.value = script.scenes.mapIndexed { i, scene ->
                 val data = local[i].jsonObject
                 val source = Source.valueOf(data.getValue("source").jsonPrimitive.content)
@@ -106,6 +113,8 @@ object RenderStore {
         val data = buildJsonObject {
             put("script", Json.encodeToJsonElement(Script.serializer(), request.rawScript()))
             put("script_engine", settings.value.scriptEngine)
+            put("music_enabled", settings.value.musicEnabled)
+            put("music_volume", settings.value.musicVolume)
             putJsonArray("local") {
                 request.inputs.forEach { input ->
                     add(buildJsonObject {

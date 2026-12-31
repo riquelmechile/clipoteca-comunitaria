@@ -105,17 +105,26 @@ class Library(private val context: Context) : FuenteClips {
 
     internal suspend fun search(query: String): List<LibraryClip> {
         searches[query]?.let { return it }
-        val body = buildJsonObject {
-            put("query", query)
-            putJsonObject("filters") {
-                put("limit", 20)
-                put("import_if_missing", false)
-            }
-        }.toString()
         val response = ByteArrayOutputStream()
-        request(BASE + "/v1/search", body) { copyBounded(it, response, 1024 * 1024) }
+        val address = BASE + "/v1/clips?q=" + encoded(query) + "&limit=20"
+        // No redirects: the catalog must be read from the configured HTTPS host.
+        val connection = URL(address).openConnection() as HttpURLConnection
+        try {
+            connection.instanceFollowRedirects = false
+            connection.connectTimeout = 10000
+            connection.readTimeout = 20000
+            connection.setRequestProperty("User-Agent", STOCK_USER_AGENT)
+            when (val status = connection.responseCode) {
+                401, 403 -> throw StockError("Clave inválida o sin permisos")
+                429 -> throw StockError("Límite de peticiones alcanzado")
+                200 -> connection.inputStream.use { copyBounded(it, response, 1024 * 1024) }
+                else -> throw StockError("La biblioteca rechazó la consulta (HTTP $status)")
+            }
+        } finally {
+            connection.disconnect()
+        }
         val clips = Json.parseToJsonElement(response.toString("UTF-8"))
-            .jsonObject.getValue("clips").jsonArray
+            .jsonObject.getValue("items").jsonArray
         return clips.mapNotNull { element ->
             runCatching {
                 val clip = element.jsonObject
@@ -204,7 +213,9 @@ class Library(private val context: Context) : FuenteClips {
                 null
             }
         }
-        for (query in queries.map { it.trim() }.filter { it.length in 1..200 }.distinct()) {
+        for (query in queries.map { it.trim() }.filter {
+            it.length in 1..200 && SearchTerms.detectLanguage(it) in listOf("es", "en")
+        }.distinct()) {
             currentCoroutineContext().ensureActive()
             val candidates = search(query)
                 .filter { it.duration.isFinite() && it.duration * 1000 >= minimumMs }

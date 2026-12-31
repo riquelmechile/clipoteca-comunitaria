@@ -178,6 +178,10 @@ internal fun ScriptScreen(
             }, valueRange = 0.8f..1.5f, steps = 6, enabled = enabled)
         }
         Text("Música", style = MaterialTheme.typography.titleLarge)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Con música", modifier = Modifier.weight(1f))
+            Switch(settings.musicEnabled, { saveSettings(settings.copy(musicEnabled = it)) }, enabled = enabled)
+        }
         Choice("Estilo", listOf("Animada", "Tranquila", "Épica"),
             when (settings.music.mood) { "chill" -> "Tranquila"; "epic" -> "Épica"; else -> "Animada" },
             enabled) {
@@ -188,6 +192,12 @@ internal fun ScriptScreen(
         Slider(settings.music.bpm.toFloat(), {
             saveSettings(settings.copy(music = settings.music.copy(bpm = it.toInt())))
         }, valueRange = 60f..180f, enabled = enabled)
+        Choice("Volumen", listOf("Suave", "Normal", "Fuerte"),
+            when (settings.musicVolume) { 0.35 -> "Suave"; 0.8 -> "Fuerte"; else -> "Normal" },
+            enabled && settings.musicEnabled) {
+            val volume = when (it) { "Suave" -> 0.35; "Fuerte" -> 0.8; else -> 0.55 }
+            saveSettings(settings.copy(musicVolume = volume))
+        }
         Text("Espacio libre: hasta ${(available / 60).toInt()} min")
         OutlinedButton(enabled = enabled, onClick = { more = false; render(draft.copy(benchmark = true)) }) {
             Text("Medir voz")

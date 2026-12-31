@@ -159,12 +159,25 @@ internal fun VideoScreen(
                     }
                     Text("Motor de guion: " + m.scriptEngine)
                     Text("Motor de voz: " + m.voice)
+                    val mood = when (m.musicMood) { "chill" -> "Tranquila"; "epic" -> "Épica"; else -> "Animada" }
+                    val volume = when (m.musicVolume) { 0.35 -> "Suave"; 0.8 -> "Fuerte"; else -> "Normal" }
+                    Text(if (m.musicEnabled) "Música: $mood · ${m.musicBpm} BPM · $volume" else "Música: no")
+                    m.warnings.filter { it.startsWith("Mezcla:") }.forEach {
+                        Text(it, color = MaterialTheme.colorScheme.error)
+                    }
                     Text("LUFS: "+(m.lufs?.let{uiDecimal(it)}?:"N/D (silencio)")+"; dBTP: "+(m.peakDb?.let{uiDecimal(it)}?:"N/D"))
                     m.seconds.forEach{(label,value)->
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             Text(label); Text(uiDecimal(value) + " s")
                         }
                         HorizontalDivider()
+                    }
+                    m.scenes.filter { it.terms.isNotEmpty() }.forEach { scene ->
+                        Text(scene.title.ifBlank { scene.id }, style = MaterialTheme.typography.titleMedium)
+                        scene.terms.forEach { (lang, terms) -> Text("$lang: ${terms.joinToString(", ")}") }
+                        Text("Candidatos: ${scene.candidatesSeen}; rechazados por texto: ${scene.rejectedByText}")
+                        Text("Encontrado por: ${scene.foundBy.ifBlank { "N/D" }}")
+                        scene.attemptedSteps.forEach { Text(it) }
                     }
                     m.voiceTimings.forEach { VoiceRow(it) }
                     OutlinedButton(onClick = {
@@ -265,6 +278,10 @@ private fun share(context: Context, m: Measurement) {
         put("thermal_stages", buildJsonObject { m.thermalStages.forEach { (key, value) -> put(key, value) } })
         put("description", m.description)
         put("voice", m.voice)
+        put("music_enabled", m.musicEnabled)
+        put("music_style", m.musicMood)
+        put("music_bpm", m.musicBpm)
+        put("music_volume", m.musicVolume)
         put("script_engine", m.scriptEngine)
         putJsonArray("credits") {
             m.credits.forEach { add(Json.encodeToJsonElement(ClipCredit.serializer(), it)) }
