@@ -49,8 +49,7 @@ internal suspend fun bankRequest(
             if (body != null) connection.outputStream.use { it.write(body.toByteArray()) }
             val status = connection.responseCode
             when (status) {
-                401, 403 -> throw StockError(if (requiresKey) "Clave inválida o sin permisos"
-                    else "La biblioteca rechazó la consulta (HTTP $status)")
+                401, 403 -> throw StockError("Clave inválida o sin permisos")
                 429 -> {
                     val retry = connection.getHeaderField("Retry-After")?.toLongOrNull()
                     val reset = connection.getHeaderField("X-RateLimit-Reset")?.toLongOrNull()

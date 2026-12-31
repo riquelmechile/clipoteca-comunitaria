@@ -167,6 +167,8 @@ object MusicComposer {
                     final && local + span == finalBeat -> 5
                     !final && local + span == scene.beats && span < 4 -> 5
                     local == 0 && index > 0 && bars.last().degree == 5 -> 1
+                    local == 0 && index > 0 && progression[bar % 4] == bars.last().degree ->
+                        progression.firstOrNull { it != bars.last().degree } ?: 4
                     else -> progression[bar % 4]
                 }
                 val chord = voicing(degree)
@@ -212,7 +214,7 @@ object MusicComposer {
                         }
                     }
                 }
-                if (!ending && windows.none { frame(a) < it.second && frame(a + d) > it.first }) {
+                if (!ending && energy >= 0.35 && windows.none { frame(a) < it.second && frame(a + d) > it.first }) {
                     phrase(a, a + d, chord, Layer.MELODY)
                 }
                 local += span

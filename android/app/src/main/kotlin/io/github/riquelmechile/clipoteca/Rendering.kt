@@ -301,7 +301,7 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
                 val priorParts = cached?.parts.orEmpty().filter { it.scene == input.scene.id }
                 if (cached != null && prior != null && input.scene.id != req.replaceScene &&
                     cached.visualKeys[input.scene.id] == visuals[input.scene.id] &&
-                    prior.durationMs == lengthMs &&
+                    prior.durationMs == lengthMs && prior.startMs == (cut.start * 1000).roundToLong() &&
                     prior.clips.all { RenderReuse.allowed(it.credit, input.excluded) } &&
                     priorParts.isNotEmpty()) {
                     for (part in priorParts) {

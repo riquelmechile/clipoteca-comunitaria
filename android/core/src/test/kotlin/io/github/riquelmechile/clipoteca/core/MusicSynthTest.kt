@@ -30,10 +30,18 @@ class MusicSynthTest {
         assertTrue(first.sliceArray(first.size - 72000 until first.size - 24000).any { abs(it) > 0.001 })
     }
 
+    @Test fun longPlanIsBounded() {
+        val plan = MusicComposer.compose("epic", 120, 19, List(150) { ScoreScene(24, "fact") })
+        assertEquals(86_400_000, plan.sampleCount)
+        assertTrue(plan.events.size < 300_000)
+    }
+
     @Test fun finiteAndBounded() {
         for (genre in listOf("lofi", "ambient", "epic", "upbeat")) {
             val samples = samples(genre, 17, 4096)
             assertTrue(samples.all { it.isFinite() && abs(it) < 0.95 })
+            val rms = sqrt(samples.sumOf { it.toDouble() * it } / samples.size)
+            assertTrue(20 * log10(rms) in -24.0..-14.0, "$genre: $rms")
         }
     }
 }
