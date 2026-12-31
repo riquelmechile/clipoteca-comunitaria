@@ -342,7 +342,8 @@ Resume el tema en una frase de hasta 25 palabras. Conserva nombres propios y fec
             diagnostic.anchor = try {
                 call("ancla", 0, 1, fill(ANCHOR, "topic" to topic), 48, 0.2f) { raw ->
                     val values = languages.mapIndexedNotNull { i, lang ->
-                        val value = terms(raw, lang).singleOrNull()
+                        // A model that names two things still gave a usable first one.
+                        val value = terms(raw, lang).firstOrNull()
                         value?.takeIf { words(it).size <= 2 &&
                             (coffee || SearchTerms.normalize(it) != SearchTerms.normalize(anchorExample[i])) }
                             ?.let { lang to it }
@@ -418,8 +419,10 @@ Resume el tema en una frase de hasta 25 palabras. Conserva nombres propios y fec
                 val expanded = SearchTerms.expand(mapOf("es" to es, "en" to en, "zh" to zh, "ru" to ru))
                     .mapValues { (lang, values) -> SearchTerms.anchorTerms(values, diagnostic.anchor[lang], lang) }
                 if (diagnostic.anchor.isNotEmpty()) {
-                    es = expanded["es"].orEmpty().ifEmpty { es }
-                    en = expanded["en"].orEmpty().ifEmpty { en }
+                    // The scene keeps the terms the model wrote, not the dictionary's additions: a
+                    // script takes four per language at most and a longer list would not validate.
+                    es = SearchTerms.anchorTerms(es, diagnostic.anchor["es"], "es").ifEmpty { es }.take(4)
+                    en = SearchTerms.anchorTerms(en, diagnostic.anchor["en"], "en").ifEmpty { en }.take(4)
                 }
                 val id = "ia-" + (scenes.size + 1)
                 diagnostic.searchTerms[id] = expanded

@@ -38,10 +38,12 @@ verificación cruzada, clases de Wikidata ni concurrencia por host de related.py
 
 Después del temario, el guion por tareas cortas pide una sola vez un ancla filmable por idioma
 (español, inglés, chino simplificado y ruso), de una o dos palabras. La tarea de imágenes
-también recibe el tema completo. Si hay un ancla válida, cada término que no la incluya
-genera primero una variante calificada: por ejemplo, `kids playing soccer` antes de
-`kids playing`. Se conservan los términos originales como alternativas, sin duplicados,
-hasta cuatro términos por idioma, de hasta cuatro palabras y 40 caracteres. Si la respuesta
+también recibe el tema completo. Si hay un ancla válida, los dos primeros términos que no la incluyan
+generan una variante calificada que va primero: por ejemplo, `kids playing soccer` antes de
+`kids playing`. Solo se califican dos para que los términos originales queden dentro de los
+cuatro que se prueban por idioma: si la búsqueda con el tema no encuentra nada, sigue con ellos.
+Sin duplicados, hasta cuatro términos por idioma, de hasta cuatro palabras y 40 caracteres.
+Si el modelo nombra dos cosas como ancla, se usa la primera. Si la respuesta
 no es válida, el idioma queda sin ancla. El diagnóstico copiable incluye el paso y las anclas.
 La búsqueda por rondas y la dispersión entre escenas siguen funcionando. Los motores de nube
 y guiones manuales no solicitan anclas.

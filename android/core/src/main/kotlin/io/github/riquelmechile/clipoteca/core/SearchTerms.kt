@@ -249,17 +249,21 @@ fachada|facade|立面|фасад
             (lang != "zh" || cjk.containsMatchIn(term)) &&
             (lang != "ru" || cyrillic.containsMatchIn(term))
 
-    /** Prefer filmable terms qualified by the topic, retaining originals as alternatives. */
+    /**
+     * Puts the first two terms, qualified by the topic, ahead of the terms as given. Only two are
+     * qualified so that a search that finds nothing with the topic attached still reaches the plain
+     * terms within the four that are tried.
+     */
     fun anchorTerms(terms: List<String>, anchor: String?, language: String): List<String> {
         if (anchor.isNullOrBlank()) return terms
         val originals = terms.filter { valid(it, language) }.distinctBy(::normalize)
         val key = normalize(anchor)
         fun contains(term: String): Boolean = if (language == "zh") key in normalize(term)
             else " $key " in " ${normalize(term)} "
-        val qualified = originals.mapNotNull { term ->
+        val qualified = originals.take(2).mapNotNull { term ->
             if (contains(term)) term else "$term $anchor".takeIf { valid(it, language) }
         }
-        return (qualified + originals.filterNot(::contains)).distinctBy(::normalize).take(4)
+        return (qualified + originals).distinctBy(::normalize).take(4)
     }
 
     fun expand(input: Map<String, List<String>>): Map<String, List<String>> {

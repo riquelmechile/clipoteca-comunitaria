@@ -167,6 +167,9 @@ class ChainedScriptTest {
             SearchTerms.anchorTerms(listOf("CAFÉ", "río"), "cafe", "es"))
         assertEquals(listOf("one two three four"),
             SearchTerms.anchorTerms(listOf("one two three four"), "soccer", "en"))
+        // With more terms than fit, the plain ones still come third and fourth.
+        assertEquals(listOf("kids soccer", "stadium soccer", "kids", "stadium"),
+            SearchTerms.anchorTerms(listOf("kids", "stadium", "crowd", "ball"), "soccer", "en"))
     }
 
     @Test fun invalidOrMissingAnchorLeavesTermsAlone() {
