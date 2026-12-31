@@ -97,3 +97,24 @@ render deja un aviso con la fuente y el identificador del clip.
 
 Los avisos de un clip descartado al preparar y el error final de la escena también nombran la
 fuente y el identificador, para poder saber de dónde vino.
+
+### Archivos que no declaran su duración
+
+El mismo MP4 fragmentado sin índice trae la duración en cero en `mvhd` y `mdhd` y no tiene
+`mehd`. Media3 parte sin saber cuánto dura y lo averigua al terminar de leerlo: toma el tiempo
+del último cuadro más 10 ms (`ProgressiveMediaPeriod`). El teléfono, en cambio, informa la
+duración contando el último cuadro entero. Si el tramo pedido llega hasta el final que informa
+el teléfono, Media3 descubre a mitad de la preparación que el archivo termina antes y, cuando
+la diferencia pasa de 20 ms, aborta (`ExoPlayerAssetLoader`, «Unexpected duration change»). A 30
+cuadros por segundo la diferencia es de 23 ms.
+
+Pasa solo cuando el clip es más corto que lo que falta de la escena, porque ahí se usa entero.
+Medido en un render de 9 escenas (31-dic-2026): tres clips de 5,0, 6,4 y 7,3 s se perdieron así
+y hubo que buscar otros. Los tres archivos, leídos después con ffprobe, terminan justo donde
+dijo Media3 (4,966667 + 0,01 = 4,976667 s, y lo mismo en los otros dos).
+
+Por eso a un clip sin índice se le piden como máximo sus últimos
+`RenderReuse.UNSTATED_LENGTH_TAIL_MS` (100 ms) menos; lo que falte de la escena lo pone otro
+clip, como con cualquier clip corto. Y si aun así Media3 informa ese error en un clip encontrado
+por la app, de cualquier formato, el mismo clip se prepara otra vez hasta el final que Media3
+midió (`RenderReuse.lengthAfterDurationChange` lo lee del mensaje) en vez de descartarlo.

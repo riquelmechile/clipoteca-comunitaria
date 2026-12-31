@@ -63,4 +63,35 @@ object RenderReuse {
      * decoded, so a start far into the file is brought back to [UNSEEKABLE_PREROLL_MS].
      */
     fun unseekableStart(startMs: Long): Long = startMs.coerceIn(0L, UNSEEKABLE_PREROLL_MS)
+
+    /**
+     * A fragmented MP4 without an index states no length. Media3 learns it once it has read the whole
+     * file, as the time of the last frame plus 10 ms, and stops the export when that is over 20 ms
+     * short of the segment asked for. The length a phone reports counts the whole last frame (33 ms at
+     * 30 frames per second), so a segment that reaches the end of such a file is asked this much
+     * shorter. Measured on three clips of 5.0, 6.4 and 7.3 s: each came out 23 ms short and was lost.
+     */
+    const val UNSTATED_LENGTH_TAIL_MS = 100L
+
+    /**
+     * What can be asked of [availableMs] of a file; [statesLength] is false for a file as above. A
+     * stretch too short to give the tail up is left whole.
+     */
+    fun usableMs(availableMs: Long, statesLength: Boolean): Long =
+        if (statesLength || availableMs < 2 * UNSTATED_LENGTH_TAIL_MS) availableMs
+        else availableMs - UNSTATED_LENGTH_TAIL_MS
+
+    private val durationChange = Regex("""Unexpected duration change: old=(\d+), new=(\d+)""")
+
+    /**
+     * The length in ms a file can really give, read from the failure Media3 reports when a file ends
+     * before the segment asked of it ("Unexpected duration change: old=…, new=…", in microseconds).
+     * Null when [message] is not that failure, or when under 100 ms or nothing less than [askedMs]
+     * would be left.
+     */
+    fun lengthAfterDurationChange(message: String?, askedMs: Long): Long? {
+        val found = durationChange.find(message ?: return null) ?: return null
+        val real = (found.groupValues[2].toLongOrNull() ?: return null) / 1000
+        return real.takeIf { it in 100 until askedMs }
+    }
 }

@@ -206,6 +206,14 @@ internal fun notSeekableToStart(error: Throwable): Boolean =
             it.reason == ClippingMediaSource.IllegalClippingException.REASON_NOT_SEEKABLE_TO_START
     }
 
+/**
+ * Where the file really ends, in ms from the start of the segment, when [error] is Media3 finding
+ * a file shorter than the [askedMs] asked of it; null for any other failure.
+ */
+internal fun endsEarlyAt(error: Throwable, askedMs: Long): Long? =
+    generateSequence(error) { it.cause }.take(8)
+        .firstNotNullOfOrNull { RenderReuse.lengthAfterDurationChange(it.message, askedMs) }
+
 internal fun failureDetail(error: Throwable): String {
     val parts = mutableListOf<String>()
     var current: Throwable? = error
@@ -680,8 +688,8 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
                     } else 0L
                     val mediaUri = if (input.source == Source.VIDEO) requireNotNull(input.uri)
                     else Uri.fromFile(requireNotNull(path))
-                    val ms = if (image) remaining else {
-                        val available = withContext(Dispatchers.IO) {
+                    var ms = if (image) remaining else {
+                        val whole = withContext(Dispatchers.IO) {
                             try {
                                 if (input.source == Source.VIDEO) durationMs(context, mediaUri)
                                 else durationMs(requireNotNull(path))
@@ -691,6 +699,7 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
                                 throw IllegalArgumentException("Escena ${i + 1}: no se pudo leer el video")
                             }
                         } - begin
+                        val available = RenderReuse.usableMs(whole, previous?.indexless != true)
                         if (input.source == Source.VIDEO) {
                             require(available >= remaining) {
                                 "Escena ${i + 1}: video propio corto; acorta la narración o elige otro"
@@ -745,21 +754,36 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
                         export(Composition.Builder(listOf(sequence)).build(), intermediate, format, prepared = true)
                     }
                     try {
-                        try {
-                            prepare(unseekable = false)
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (e: Exception) {
-                            if (image || !notSeekableToStart(e)) throw e
-                            // Some files carry no seek index (fragmented MP4 without one, WebM without cues):
-                            // Media3 refuses to start them anywhere but at zero. It can still read them from
-                            // the top and throw away what comes before the start, so the start is kept near.
-                            intermediate.delete()
-                            val named = previous?.credit?.let { "el clip de ${it.source} (${it.id})" } ?: "tu video"
-                            if (input.source == Source.BIBLIOTECA) start = RenderReuse.unseekableStart(start)
-                            pool.warnings += "Escena ${i + 1}: $named no trae índice para saltar; " +
-                                "se leyó desde el principio y parte en el segundo ${String.format(java.util.Locale.forLanguageTag("es-CL"), "%.1f", start / 1000.0)}"
-                            prepare(unseekable = true)
+                        var unseekable = false
+                        var shortened = false
+                        while (true) {
+                            try {
+                                prepare(unseekable)
+                                break
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                if (image) throw e
+                                val shorter = if (shortened) null else endsEarlyAt(e, ms)
+                                if (!unseekable && notSeekableToStart(e)) {
+                                    // Some files carry no seek index (fragmented MP4 without one, WebM without
+                                    // cues): Media3 refuses to start them anywhere but at zero. It can still read
+                                    // them from the top and throw away what comes before the start, so the start
+                                    // is kept near.
+                                    intermediate.delete()
+                                    val named = previous?.credit?.let { "el clip de ${it.source} (${it.id})" } ?: "tu video"
+                                    if (input.source == Source.BIBLIOTECA) start = RenderReuse.unseekableStart(start)
+                                    pool.warnings += "Escena ${i + 1}: $named no trae índice para saltar; " +
+                                        "se leyó desde el principio y parte en el segundo ${String.format(java.util.Locale.forLanguageTag("es-CL"), "%.1f", start / 1000.0)}"
+                                    unseekable = true
+                                } else if (shorter != null && input.source == Source.BIBLIOTECA) {
+                                    // The file ended before the segment asked of it: the same clip is prepared
+                                    // again up to where it really ends, and the scene takes the rest from another.
+                                    intermediate.delete()
+                                    ms = RenderReuse.segmentMs(shorter, remaining)
+                                    shortened = true
+                                } else throw e
+                            }
                         }
                     } catch (e: CancellationException) {
                         throw e
