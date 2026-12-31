@@ -13,6 +13,7 @@ libonnxruntime.so, so the app never packages two of them.
 
 Usage: fetch_onnx_java.py <output aar>
 """
+
 import hashlib
 import io
 import os
@@ -55,7 +56,7 @@ def elf_hash(name):
 
 
 def text(data, offset):
-    return bytes(data[offset:data.index(b"\0", offset)])
+    return bytes(data[offset : data.index(b"\0", offset)])
 
 
 def retag(original):
@@ -63,9 +64,12 @@ def retag(original):
     data = bytearray(original)
     if data[:6] != b"\x7fELF\x02\x01":
         raise SystemExit("JNI library: not a little-endian ELF64 file")
-    section_offset, = struct.unpack_from("<Q", data, 0x28)
+    (section_offset,) = struct.unpack_from("<Q", data, 0x28)
     entry_size, count = struct.unpack_from("<HH", data, 0x3A)
-    sections = [struct.unpack_from("<IIQQQQIIQQ", data, section_offset + i * entry_size) for i in range(count)]
+    sections = [
+        struct.unpack_from("<IIQQQQIIQQ", data, section_offset + i * entry_size)
+        for i in range(count)
+    ]
     needs = [s for s in sections if s[1] == SHT_GNU_VERNEED]
     if len(needs) != 1:
         raise SystemExit("JNI library: expected one version requirement section")
@@ -81,7 +85,7 @@ def retag(original):
                 if tag != elf_hash(OLD):
                     raise SystemExit("JNI library: unexpected version hash")
                 struct.pack_into("<I", data, entry, elf_hash(NEW))
-                data[strings + name:strings + name + len(OLD)] = NEW
+                data[strings + name : strings + name + len(OLD)] = NEW
                 changed += 1
             entry += next_entry
         need += following
@@ -125,7 +129,9 @@ def main(out):
                     raise SystemExit("JNI library: unexpected result")
             entry = zipfile.ZipInfo(name, (1980, 1, 1, 0, 0, 0))
             entry.external_attr = item.external_attr
-            target.writestr(entry, data, zipfile.ZIP_STORED if name.endswith("/") else zipfile.ZIP_DEFLATED)
+            target.writestr(
+                entry, data, zipfile.ZIP_STORED if name.endswith("/") else zipfile.ZIP_DEFLATED
+            )
     os.replace(part, out)
     print("ONNX Runtime Java 1.28.0 ready, JNI library bound to %s" % NEW.decode())
 

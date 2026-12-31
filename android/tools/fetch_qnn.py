@@ -6,6 +6,7 @@ verified against pinned SHA-256 digests and written under the build directory.
 
 Usage: fetch_qnn.py <output dir>
 """
+
 import hashlib
 import io
 import os
@@ -16,8 +17,10 @@ import urllib.request
 import zipfile
 
 VERSION = "2.49.0.260730"
-URL = ("https://softwarecenter.qualcomm.com/api/download/software/sdks/"
-       "Qualcomm_AI_Runtime_Community/All/%s/v%s.zip" % (VERSION, VERSION))
+URL = (
+    "https://softwarecenter.qualcomm.com/api/download/software/sdks/"
+    "Qualcomm_AI_Runtime_Community/All/%s/v%s.zip" % (VERSION, VERSION)
+)
 ROOT = "qairt/%s/" % VERSION
 LIBS = {
     "lib/aarch64-android/libQnnHtp.so": "a09b3af28342331b3ec9e57ecbe42bfe54a5fff37c4323ce5685c395ae3ee604",
@@ -60,15 +63,19 @@ class Remote(io.RawIOBase):
         return self.pos
 
     def seek(self, offset, whence=0):
-        self.pos = offset if whence == 0 else (self.pos + offset if whence == 1 else self.size + offset)
+        self.pos = (
+            offset if whence == 0 else (self.pos + offset if whence == 1 else self.size + offset)
+        )
         return self.pos
 
     def readinto(self, buffer):
         if self.pos >= self.size or not len(buffer):
             return 0
         end = min(self.size, self.pos + len(buffer)) - 1
-        data, _, _ = fetch(urllib.request.Request(self.url, headers={"Range": "bytes=%d-%d" % (self.pos, end)}))
-        buffer[:len(data)] = data
+        data, _, _ = fetch(
+            urllib.request.Request(self.url, headers={"Range": "bytes=%d-%d" % (self.pos, end)})
+        )
+        buffer[: len(data)] = data
         self.pos += len(data)
         return len(data)
 
@@ -93,7 +100,7 @@ def main(out):
     digest = hashlib.sha256()
     for name in headers:
         data = archive.read(name)
-        relative = name[len(ROOT + "include/"):]
+        relative = name[len(ROOT + "include/") :]
         digest.update(relative.encode() + b"\0" + sha(data).encode() + b"\n")
         target = os.path.join(stage, "include", relative)
         os.makedirs(os.path.dirname(target), exist_ok=True)
