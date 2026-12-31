@@ -22,40 +22,173 @@ import kotlin.coroutines.resumeWithException
 import kotlin.math.*
 
 @androidx.annotation.OptIn(UnstableApi::class)
-private class SceneOverlay(private val cut: Cut, private val offset: Double = 0.0) : CanvasOverlay(true) {
-    private val paint=Paint(Paint.ANTI_ALIAS_FLAG).apply{typeface=Typeface.create("sans-serif",Typeface.BOLD);textAlign=Paint.Align.CENTER}
-    override fun onDraw(canvas:Canvas,presentationTimeUs:Long) {
-        canvas.drawColor(Color.TRANSPARENT,PorterDuff.Mode.CLEAR)
-        val w=canvas.width.toFloat();val h=canvas.height.toFloat()
-        val t = presentationTimeUs / 1e6 + offset
-        val side = min(w, h)
-        fun line(text:String,y:Float,initial:Float,color:Int) {
-            if(text.isBlank())return
-            paint.textSize=initial
-            paint.textSize=min(initial,initial*(w*.80f/paint.measureText(text).coerceAtLeast(1f)))
-            val half=paint.measureText(text)/2
-            paint.color=Color.argb(190,11,23,49)
-            canvas.drawRoundRect(w/2-half-16,y-paint.textSize-8,w/2+half+16,y+16,16f,16f,paint)
-            paint.color=color;canvas.drawText(text,w/2,y,paint)
-        }
-        line(cut.scene.title,h*.20f,side*.07f,Color.WHITE)
-        val index=cut.words.indexOfFirst { t>=it.start && t<it.end }
-        if(index>=0) {
-            val words=cut.words.subList(index/3*3,min(cut.words.size,index/3*3+3))
-            paint.textSize=side*.052f
-            val text=words.joinToString(" "){it.text}
-            paint.textSize=min(paint.textSize,paint.textSize*(w*.78f/paint.measureText(text).coerceAtLeast(1f)))
-            val full=paint.measureText(text);val y=h*.86f
-            paint.color=Color.argb(210,11,23,49)
-            canvas.drawRoundRect(w/2-full/2-18,y-paint.textSize-12,w/2+full/2+18,y+18,20f,20f,paint)
-            var x=w/2-full/2
-            for(word in words) {
-                val width=paint.measureText(word.text)
-                paint.color=if(word===cut.words[index])Color.rgb(255,216,71) else Color.WHITE
-                canvas.drawText(word.text,x+width/2,y,paint)
-                x+=width+paint.measureText(" ")
+private class SceneOverlay(
+    private val cut: Cut, private val offset: Double, aspect: String,
+    private val beat: Double, private val last: Boolean, private val animated: Boolean,
+) : CanvasOverlay(true) {
+    private val layout = SceneComposition.layout(aspect)
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        typeface = Typeface.create("sans-serif-black", Typeface.NORMAL)
+        textAlign = Paint.Align.CENTER
+    }
+    private val scrim = Paint().apply {
+        shader = LinearGradient(0f, 0f, 0f, layout.height.toFloat(),
+            intArrayOf(0x94000000.toInt(), 0x1F000000, 0, 0x1A000000, 0x8C000000.toInt()),
+            floatArrayOf(0f, .34f, .5f, .66f, 1f), Shader.TileMode.CLAMP)
+    }
+    private data class Glyph(val text: String, val x: Float, val y: Float, val index: Int)
+    private data class Lines(val glyphs: List<Glyph>, val height: Float)
+    private data class Pill(
+        val chunk: CaptionChunk, val glyphs: List<Glyph>, val size: Float,
+        val left: Float, val right: Float, val bottom: Float,
+    )
+
+    private fun lines(text: String, size: Float, top: Float, gap: Float, leading: Float): Lines {
+        paint.textSize = size
+        val result = mutableListOf<Glyph>()
+        val row = mutableListOf<Pair<String, Float>>()
+        var used = 0f
+        var line = 0
+        fun flush() {
+            if (row.isEmpty()) return
+            var x = layout.left.toFloat() + if (layout.centered) (layout.blockWidth.toFloat() - used) / 2 else 0f
+            val baseline = top + line * size * leading - paint.ascent()
+            for ((word, width) in row) {
+                result += Glyph(word, x + width / 2, baseline, result.size)
+                x += width + gap
             }
+            row.clear()
+            used = 0f
+            line++
         }
+        for (word in SceneComposition.words(text)) {
+            val width = paint.measureText(word)
+            if (row.isNotEmpty() && used + gap + width > layout.blockWidth) flush()
+            if (row.isNotEmpty()) used += gap
+            row += word to width
+            used += width
+        }
+        flush()
+        return Lines(result, line * size * leading)
+    }
+
+    private fun fitMeasured(text: String, initial: Float): Float {
+        paint.textSize = initial
+        val widest = SceneComposition.words(text).maxOfOrNull { paint.measureText(it) } ?: 1f
+        return min(initial, initial * layout.blockWidth.toFloat() / widest.coerceAtLeast(1f))
+    }
+
+    private val title: Lines
+    private val sub: Lines
+    private val titleSize: Float
+    private val subSize: Float
+    private val pills: List<Pill>
+
+    init {
+        val sizes = SceneComposition.titleSizes(cut.scene, layout)
+        var ts = fitMeasured(cut.scene.title, sizes.title.toFloat())
+        var ss = fitMeasured(cut.scene.sub, sizes.sub.toFloat())
+        var tl: Lines
+        var sl: Lines
+        while (true) {
+            tl = lines(cut.scene.title, ts, layout.top.toFloat(), ts * .48f, 1.1f)
+            sl = lines(cut.scene.sub, ss, layout.top.toFloat() + tl.height + ss * .6f, ss * .25f, 1.2f)
+            if (tl.height + sl.height + ss * .6f <= layout.titleZoneHeight || min(ts, ss) <= 1f) break
+            if (ts >= ss) ts-- else ss--
+        }
+        title = tl
+        sub = sl
+        titleSize = ts
+        subSize = ss
+        pills = SceneComposition.captionChunks(cut.words, cut.length, layout).map { chunk ->
+            var size = chunk.font.toFloat()
+            paint.textSize = size
+            fun width(): Float {
+                val widths = chunk.words.map { paint.measureText(it.text) }
+                return widths.sum() * 1.08f +
+                    size * (.4f * widths.size + .74f)
+            }
+            size *= min(1f, (layout.capWidth.toFloat() - 6f) / width().coerceAtLeast(1f))
+            paint.textSize = size
+            val center = (layout.capLeft + layout.capWidth / 2).toFloat()
+            val half = width() / 2
+            var x = center - half + size * .37f
+            val baseline = layout.capTop.toFloat() + size * .23f - paint.ascent()
+            val glyphs = chunk.words.mapIndexed { i, word ->
+                val advance = paint.measureText(word.text)
+                val glyph = Glyph(word.text, x + size * .2f + advance * .54f, baseline, i)
+                x += advance * 1.08f + size * .4f
+                glyph
+            }
+            // Reserve room for every word's possible scale; use the actual positions for the pill.
+            val right = x + size * .37f
+            val shift = center - (center - half + right) / 2
+            Pill(chunk, glyphs.map { it.copy(x = it.x + shift) }, size,
+                center - half + shift, right + shift, baseline + paint.descent() + size * .23f)
+        }
+    }
+
+    private fun alpha(value: Double) = (255 * value.coerceIn(0.0, 1.0)).roundToInt()
+
+    private fun drawGlyph(canvas: Canvas, glyph: Glyph, size: Float, scale: Double, dy: Double, opacity: Double) {
+        if (opacity <= 0 || scale <= 0) return
+        paint.textSize = size
+        paint.color = Color.WHITE
+        paint.alpha = alpha(opacity)
+        val y = glyph.y + dy.toFloat()
+        val pivot = y + (paint.ascent() + paint.descent()) / 2
+        canvas.save()
+        canvas.scale(scale.toFloat(), scale.toFloat(), glyph.x, pivot)
+        paint.setShadowLayer(26f, 0f, 0f, Color.argb(alpha(opacity * .55), 0, 0, 0))
+        canvas.drawText(glyph.text, glyph.x, y, paint)
+        paint.setShadowLayer(0.1f, 0f, 4f, Color.argb(alpha(opacity * .45), 0, 0, 0))
+        canvas.drawText(glyph.text, glyph.x, y, paint)
+        paint.clearShadowLayer()
+        canvas.restore()
+    }
+
+    override fun onDraw(canvas: Canvas, presentationTimeUs: Long) {
+        canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
+        val t = presentationTimeUs / 1e6 + offset
+        canvas.save()
+        canvas.scale(canvas.width / layout.width.toFloat(), canvas.height / layout.height.toFloat())
+        canvas.drawRect(0f, 0f, layout.width.toFloat(), layout.height.toFloat(), scrim)
+        val exit = if (animated) SceneComposition.exitProgress(t, cut.length, last) else 0.0
+        canvas.save()
+        canvas.clipRect(0f, 0f, layout.width.toFloat(), (layout.top + layout.titleZoneHeight).toFloat())
+        for (glyph in title.glyphs) {
+            val p = if (animated) SceneComposition.wordProgress(t, glyph.index, beat) else 1.0
+            drawGlyph(canvas, glyph, titleSize, p, 60 * (1 - p) - 40 * exit, p.coerceIn(0.0, 1.0) * (1 - exit))
+        }
+        val p = if (animated) SceneComposition.subProgress(t, beat, cut.length) else 1.0
+        for (glyph in sub.glyphs) {
+            drawGlyph(canvas, glyph, subSize, 1.0, 40 * (1 - p) - 40 * exit, p * (1 - exit))
+        }
+        canvas.restore()
+        for (pill in pills) {
+            if (t < pill.chunk.start || t >= pill.chunk.end) continue
+            val progress = SceneComposition.pillProgress(t, pill.chunk.start)
+            val scale = .85 + .15 * progress
+            val top = layout.capTop.toFloat()
+            canvas.save()
+            canvas.scale(scale.toFloat(), scale.toFloat(), (pill.left + pill.right) / 2, (top + pill.bottom) / 2)
+            paint.color = Color.argb(alpha(.82 * progress), 20, 16, 32)
+            val radius = pill.size * .47f
+            canvas.drawRoundRect(pill.left, top, pill.right, pill.bottom, radius, radius, paint)
+            paint.textSize = pill.size
+            for (glyph in pill.glyphs) {
+                val word = pill.chunk.words[glyph.index]
+                val active = t >= word.start && t < min(word.end, pill.chunk.end - .01)
+                paint.color = if (active) Color.rgb(255, 210, 63) else Color.WHITE
+                paint.alpha = alpha(progress)
+                canvas.save()
+                if (active) canvas.scale(1.08f, 1.08f, glyph.x, glyph.y + (paint.ascent() + paint.descent()) / 2)
+                canvas.drawText(glyph.text, glyph.x, glyph.y, paint)
+                canvas.restore()
+            }
+            canvas.restore()
+        }
+        canvas.restore()
     }
 }
 @androidx.annotation.OptIn(UnstableApi::class)
@@ -360,7 +493,8 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
                     for (part in priorParts) {
                         val intermediate = File(dir, part.name)
                         withContext(Dispatchers.IO) { File(cached.dir, part.name).copyTo(intermediate) }
-                        val overlay = OverlayEffect(listOf(SceneOverlay(cut, part.offsetMs / 1000.0)))
+                        val overlay = OverlayEffect(listOf(SceneOverlay(cut, part.offsetMs / 1000.0, format.aspect,
+                        60.0 / script.music.bpm, i == cuts.lastIndex, req.settings.titleStyle == "animado")))
                         video += EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(intermediate)))
                             .setRemoveAudio(true).setFrameRate(30)
                             .setEffects(Effects(emptyList(), listOf(overlay))).build()
@@ -430,11 +564,13 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
                     else media.setClippingConfiguration(MediaItem.ClippingConfiguration.Builder()
                         .setStartPositionMs(begin).setEndPositionMs(begin + ms).build())
                     val effects = mutableListOf<Effect>()
-                    if (image) effects += object : MatrixTransformation {
+                    if (image || offsetMs == 0L) effects += object : MatrixTransformation {
                         override fun getMatrix(presentationTimeUs: Long): Matrix {
-                            val tr = Motion.at(input.motion, presentationTimeUs / 1e6, cut.length)
+                            val t = presentationTimeUs / 1e6
+                            val tr = if (image) Motion.at(input.motion, t, cut.length) else Transform(1.0, 0.0, 0.0)
+                            val scale = (tr.scale * SceneComposition.clipScale(t)).toFloat()
                             return Matrix().apply {
-                                setScale(tr.scale.toFloat(), tr.scale.toFloat())
+                                setScale(scale, scale)
                                 postTranslate(tr.x.toFloat(), tr.y.toFloat())
                             }
                         }
@@ -458,7 +594,8 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
                         throw e
                     }
                     if (image) path?.delete()
-                    val overlay = OverlayEffect(listOf(SceneOverlay(cut, offsetMs / 1000.0)))
+                    val overlay = OverlayEffect(listOf(SceneOverlay(cut, offsetMs / 1000.0, format.aspect,
+                        60.0 / script.music.bpm, i == cuts.lastIndex, req.settings.titleStyle == "animado")))
                     video += EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(intermediate)))
                         .setRemoveAudio(true).setFrameRate(30)
                         .setEffects(Effects(emptyList(), listOf(overlay))).build()

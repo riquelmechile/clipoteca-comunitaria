@@ -22,6 +22,7 @@ data class DraftSettings(
     val musicKind: String = "compuesta",
     val musicGenre: String = "",
     val musicSeed: Int = 0,
+    val titleStyle: String = "animado",
 ) {
     val effectiveGenre get() = musicGenre.ifBlank { if (music.mood == "chill") "lofi" else music.mood }
 }
@@ -102,7 +103,9 @@ object RenderStore {
                 root["music_kind"]?.jsonPrimitive?.contentOrNull?.takeIf { it in listOf("simple", "compuesta") }
                     ?: "compuesta",
                 root["music_genre"]?.jsonPrimitive?.contentOrNull?.takeIf { it == "ambient" } ?: "",
-                root["music_seed"]?.jsonPrimitive?.intOrNull ?: 0)
+                root["music_seed"]?.jsonPrimitive?.intOrNull ?: 0,
+                root["title_style"]?.jsonPrimitive?.contentOrNull?.takeIf { it in listOf("animado", "fijo") }
+                    ?: "animado")
             inputs.value = script.scenes.mapIndexed { i, scene ->
                 val data = local[i].jsonObject
                 val source = Source.valueOf(data.getValue("source").jsonPrimitive.content)
@@ -132,6 +135,7 @@ object RenderStore {
             put("music_kind", settings.value.musicKind)
             put("music_genre", settings.value.musicGenre)
             put("music_seed", settings.value.musicSeed)
+            put("title_style", settings.value.titleStyle)
             putJsonArray("local") {
                 request.inputs.forEach { input ->
                     add(buildJsonObject {

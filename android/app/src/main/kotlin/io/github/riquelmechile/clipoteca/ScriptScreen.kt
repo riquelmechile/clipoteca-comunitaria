@@ -155,6 +155,10 @@ internal fun ScriptScreen(
         }
     }
     if (more) ClipSheet("Más", { more = false }) {
+        Choice("Títulos", listOf("Animados", "Fijos"),
+            if (settings.titleStyle == "fijo") "Fijos" else "Animados", enabled) {
+            saveSettings(settings.copy(titleStyle = if (it == "Fijos") "fijo" else "animado"))
+        }
         OutlinedButton(enabled = enabled, onClick = { more = false; paste() }) { Text("Pegar guion") }
         OutlinedButton(onClick = {
             try {
