@@ -7,6 +7,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
+import androidx.compose.animation.core.*
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -70,6 +73,7 @@ internal fun ClipIcon(name: String, description: String? = null, color: Color = 
             }
             "Más" -> (5..19 step 7).forEach { drawCircle(color, 1.6f*u, Offset(it*u, 12*u)) }
             "Agregar" -> { line(12f, 4f, 12f, 20f); line(4f, 12f, 20f, 12f) }
+            "Atrás" -> { line(19f, 12f, 5f, 12f); line(11f, 6f, 5f, 12f); line(5f, 12f, 11f, 18f) }
             "Flecha" -> { line(5f, 12f, 19f, 12f); line(13f, 6f, 19f, 12f); line(19f, 12f, 13f, 18f) }
             else -> drawPath(Path().apply {
                 moveTo(7*u, 4*u); lineTo(20*u, 12*u); lineTo(7*u, 20*u); close()
@@ -83,7 +87,7 @@ internal fun ClipIcon(name: String, description: String? = null, color: Color = 
 internal fun ClipSheet(title: String, dismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
     ModalBottomSheet(
         onDismissRequest = dismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = Tinta, shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        containerColor = TintaAlta, shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
     ) {
         Column(
             Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)
@@ -133,6 +137,83 @@ internal fun Choice(label:String,values:List<String>,value:String,enabled:Boolea
             values.forEach { v ->
                 DropdownMenuItem(text = { Text(v) }, onClick = { open = false; onSelect(v) })
             }
+        }
+    }
+}
+
+@Composable
+internal fun ClipMark(modifier: Modifier = Modifier, primero: Color = Menta, medio: Color = Ambar, armando: Boolean = false) {
+    val context = LocalContext.current
+    val animate = armando && remember(context) {
+        android.provider.Settings.Global.getFloat(context.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) != 0f
+    }
+    val shift = if (animate) {
+        val transition = rememberInfiniteTransition(label = "clip")
+        val x by transition.animateFloat(14f, 0f, infiniteRepeatable(
+            animation = keyframes {
+                durationMillis = 1500
+                14f at 0 using LinearOutSlowInEasing
+                0f at 1200
+                0f at 1500
+            }
+        ), label = "entrada")
+        x
+    } else 0f
+    Canvas(modifier) {
+        val u = minOf(size.width, size.height) / 108f
+        val ox = (size.width - 108*u)/2
+        val oy = (size.height - 108*u)/2
+        fun piece(color: Color, dx: Float, vararg points: Pair<Float, Float>) {
+            val path = Path().apply {
+                points.forEachIndexed { i, (x,y) ->
+                    if (i == 0) moveTo(ox+(x+dx)*u, oy+y*u) else lineTo(ox+(x+dx)*u, oy+y*u)
+                }
+                close()
+            }
+            drawPath(path, color)
+            drawPath(path, color, style = Stroke(width = 3.2f*u, join = StrokeJoin.Round))
+        }
+        piece(primero, 0f, 30f to 27f, 57.26f to 43f, 30f to 43f)
+        piece(medio, shift, 35f to 46f, 67.37f to 46f, 81f to 54f, 67.37f to 62f, 35f to 62f)
+        piece(primero, 0f, 30f to 65f, 57.26f to 65f, 30f to 81f)
+    }
+}
+
+@Composable
+internal fun PrimaryAction(text: String, enabled: Boolean = true, onClick: () -> Unit, modifier: Modifier = Modifier, mark: Boolean = true) {
+    Button(onClick = onClick, enabled = enabled, modifier = modifier.heightIn(min = 56.dp),
+        shape = RoundedCornerShape(50), colors = ButtonDefaults.buttonColors(containerColor = Ambar, contentColor = Noche)) {
+        if (mark) { ClipMark(Modifier.size(24.dp), LocalContentColor.current, LocalContentColor.current); Spacer(Modifier.width(8.dp)) }
+        Text(text, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+    }
+}
+
+@Composable
+internal fun SecondaryAction(text: String, enabled: Boolean = true, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    OutlinedButton(onClick = onClick, enabled = enabled, modifier = modifier.heightIn(min = 48.dp),
+        shape = RoundedCornerShape(50), border = BorderStroke(1.dp, Marco),
+        colors = ButtonDefaults.outlinedButtonColors(contentColor = Papel)) { Text(text) }
+}
+
+@Composable
+internal fun ChoiceChip(text: String, selected: Boolean, enabled: Boolean, onClick: () -> Unit) {
+    FilterChip(selected = selected, onClick = onClick, enabled = enabled,
+        modifier = Modifier.heightIn(min = 48.dp), shape = RoundedCornerShape(50),
+        colors = FilterChipDefaults.filterChipColors(selectedContainerColor = Menta, selectedLabelColor = Noche),
+        label = { Text(text, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal) })
+}
+
+@Composable
+internal fun FilmHoles(modifier: Modifier = Modifier, vertical: Boolean = true) {
+    Canvas(modifier) {
+        val w = if (vertical) 5.dp.toPx() else 6.dp.toPx()
+        val h = if (vertical) 7.dp.toPx() else 4.dp.toPx()
+        val length = if (vertical) size.height else size.width
+        val count = if (vertical) 3 else (length / 18.dp.toPx()).toInt().coerceAtLeast(1)
+        repeat(count) { i ->
+            val center = length * (i + 0.5f) / count
+            drawRoundRect(Marco, Offset(if (vertical) (size.width-w)/2 else center-w/2,
+                if (vertical) center-h/2 else (size.height-h)/2), Size(w,h), CornerRadius(1.6.dp.toPx()))
         }
     }
 }

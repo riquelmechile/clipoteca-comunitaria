@@ -20,6 +20,9 @@ internal val Menta = Color(0xFF67F5CF)
 internal val Ambar = Color(0xFFFFB571)
 internal val Coral = Color(0xFFFFB4A9)
 
+internal val TintaAlta = Color(0xFF16294D)
+internal val Pelicula = Color(0xFF060E20)
+
 private val colors = darkColorScheme(
     primary = Ambar, onPrimary = Noche, primaryContainer = Tinta, onPrimaryContainer = Papel,
     secondary = Menta, onSecondary = Noche, secondaryContainer = Tinta, onSecondaryContainer = Menta,
@@ -27,17 +30,19 @@ private val colors = darkColorScheme(
     background = Noche, onBackground = Papel, surface = Noche, onSurface = Papel,
     surfaceVariant = Tinta, onSurfaceVariant = Bruma,
     surfaceContainerLowest = Tinta, surfaceContainerLow = Tinta, surfaceContainer = Tinta,
-    surfaceContainerHigh = Tinta, surfaceContainerHighest = Tinta,
+    surfaceContainerHigh = TintaAlta, surfaceContainerHighest = TintaAlta,
     outline = Marco, outlineVariant = Marco, error = Coral, onError = Noche,
 )
-private val condensed = FontFamily(Typeface.create("sans-serif-condensed", Typeface.BOLD))
+internal val Cartel = FontFamily(Typeface.create("sans-serif-condensed", Typeface.BOLD))
+internal val Cifra = TextStyle(fontFamily = Cartel, fontWeight = FontWeight.Bold, fontSize = 18.sp, lineHeight = 22.sp, fontFeatureSettings = "tnum")
 private val type = Typography(
+    displaySmall = TextStyle(fontFamily = Cartel, fontWeight = FontWeight.Bold, fontSize = 44.sp, lineHeight = 46.sp, fontFeatureSettings = "tnum"),
     headlineLarge = TextStyle(
-        fontFamily = condensed, fontWeight = FontWeight.Bold, fontSize = 34.sp, lineHeight = 40.sp,
+        fontFamily = Cartel, fontWeight = FontWeight.Bold, fontSize = 40.sp, lineHeight = 42.sp,
         fontFeatureSettings = "tnum",
     ),
     titleLarge = TextStyle(
-        fontFamily = condensed, fontWeight = FontWeight.Bold, fontSize = 20.sp, lineHeight = 26.sp,
+        fontFamily = Cartel, fontWeight = FontWeight.Bold, fontSize = 24.sp, lineHeight = 28.sp,
     ),
     titleMedium = TextStyle(fontWeight = FontWeight.Medium, fontSize = 16.sp, lineHeight = 22.sp),
     bodyLarge = TextStyle(fontSize = 16.sp, lineHeight = 24.sp),
@@ -51,7 +56,7 @@ internal fun ClipotecaTheme(content: @Composable () -> Unit) {
         colorScheme = colors, typography = type,
         shapes = Shapes(
             extraSmall = RoundedCornerShape(6.dp), small = RoundedCornerShape(10.dp),
-            medium = RoundedCornerShape(10.dp), large = RoundedCornerShape(28.dp),
+            medium = RoundedCornerShape(20.dp), large = RoundedCornerShape(28.dp),
             extraLarge = RoundedCornerShape(28.dp),
         ),
         content = content,
