@@ -47,7 +47,7 @@ internal object MediaQuality {
         context: Context, uri: Uri, beginMs: Long, lengthMs: Long, photo: Boolean = false,
         visualFrames: MutableList<VisualFrame>? = null, visualLengthMs: Long = 0,
         visualDeadline: Long = Long.MAX_VALUE, onVisualFailure: ((Throwable) -> Unit)? = null,
-        onPass: ((String?) -> Unit)? = null,
+        onPass: ((String?, Boolean) -> Unit)? = null,
     ): ClipInspection = withContext(Dispatchers.IO) {
         val started = SystemClock.elapsedRealtime()
         // No new frame is requested after the budget; the caller waits a little longer for the one in flight.
@@ -58,6 +58,7 @@ internal object MediaQuality {
         val passUsed = java.util.concurrent.atomic.AtomicBoolean(false)
         val passDelivered = java.util.concurrent.atomic.AtomicInteger(0)
         val passFinished = java.util.concurrent.atomic.AtomicBoolean(false)
+        val fallbackStarted = java.util.concurrent.atomic.AtomicBoolean(false)
         val captured = mutableListOf<VisualFrame>()
         val ordinary = AtomicReference<ClipInspection?>(null)
         val visualFailure = AtomicReference<Throwable?>(null)
@@ -121,14 +122,18 @@ internal object MediaQuality {
                             return@submit quality()
                         }
                         passOutcome.set(pass.failure ?: "No se obtuvieron cuadros")
-                        passFinished.set(true)
-                        if (Thread.currentThread().isInterrupted) return@submit quality()
+                        if (Thread.currentThread().isInterrupted) {
+                            passFinished.set(true)
+                            return@submit quality()
+                        }
                         // Keep partial quality as backup, but do not mix two sampling methods.
                         synchronized(captured) { captured.clear() }
                         visualFailure.set(null)
                         val now = SystemClock.elapsedRealtime()
                         budget = maxOf(budget, now + 1000)
                         waitUntil.set(maxOf(deadline, now + 1000))
+                        fallbackStarted.set(true)
+                        passFinished.set(true)
                     }
                     val retriever = MediaMetadataRetriever()
                     try {
@@ -224,7 +229,7 @@ internal object MediaQuality {
         if (passUsed.get()) {
             val reason = passOutcome.get() ?: if (passDelivered.get() == 0)
                 "El decodificador agotó el plazo sin entregar cuadros" else null
-            onPass?.invoke(reason)
+            onPass?.invoke(reason, fallbackStarted.get())
         }
         visualFailure.get()?.let { onVisualFailure?.invoke(it) }
         if (visualFailure.get() == null && (result.reviewed ||

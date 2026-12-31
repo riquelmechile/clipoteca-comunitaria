@@ -704,7 +704,7 @@ internal class Renderer(private val context:Context,private val stage:(String,Fl
                     } else {
                         val review = clock.begin()
                         val checked = MediaQuality.inspect(context, mediaUri, begin, ms, image,
-                             onPass = { pool.recordPass("medio propio", it) })
+                             onPass = { reason, fallback -> pool.recordPass("medio propio", reason, fallback) })
                         end("revision_clips", review)
                         val key = RenderReuse.fingerprint(input.uri.toString())
                         val others = images.values.flatten()

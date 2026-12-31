@@ -213,9 +213,9 @@ internal class ClipPool(private val context: Context, settings: EngineSettings,
         private set
     private var firstPassFailure: String? = null
 
-    fun recordPass(source: String, failure: String?) {
+    fun recordPass(source: String, failure: String?, fallback: Boolean) {
         if (failure == null) singlePassClips++ else {
-            singlePassFallbacks++
+            if (fallback) singlePassFallbacks++
             if (firstPassFailure == null) {
                 firstPassFailure = failure
                 warnings += "Lectura en una pasada no disponible para un clip de $source: $failure"
@@ -310,7 +310,7 @@ internal class ClipPool(private val context: Context, settings: EngineSettings,
                 val length = RenderReuse.segmentMs(duration - begin, remaining)
                 MediaQuality.inspect(context, android.net.Uri.fromFile(file), begin, length,
                     visualFrames = frames, visualLengthMs = if (indexless) minOf(duration, length + 500) else duration,
-                    visualDeadline = deadline, onPass = { recordPass(credit.source, it) },
+                    visualDeadline = deadline, onPass = { reason, fallback -> recordPass(credit.source, reason, fallback) },
                     onVisualFailure = { error ->
                         visualReviewer?.disable(error)
                         visualReviewer?.warning?.let { warnings += it }

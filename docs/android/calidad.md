@@ -40,7 +40,7 @@ trabajador nativo lo permite. Una llamada nativa bloqueada puede impedir ese rei
 crean más trabajadores ni se acumula cola. Las fotos y las ventanas de más de 30 s conservan el
 camino anterior. En WebM/Matroska la pasada permite evaluar negro y congelado con cuadros
 decodificados, no solo con cuadros clave. Los detalles técnicos y el JSON cuentan las pasadas
-y las alternativas (`single_pass_clips`, `single_pass_fallbacks`); el primer fallo deja un aviso.
+y los reintentos efectivamente iniciados (`single_pass_clips`, `single_pass_fallbacks`); el primer fallo deja un aviso.
 
 ## Revisión visual opcional
 
